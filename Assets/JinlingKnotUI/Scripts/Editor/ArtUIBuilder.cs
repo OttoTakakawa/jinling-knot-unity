@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using UnityEditor;
@@ -150,8 +152,27 @@ namespace JinlingKnot.ArtUI
         }
         static void Render(Camera cam,string path)
         {
-            var rt=new RenderTexture(1672,941,24);cam.targetTexture=rt;Canvas.ForceUpdateCanvases();cam.Render();
-            var previous=RenderTexture.active;RenderTexture.active=rt;var tex=new Texture2D(1672,941,TextureFormat.RGB24,false);tex.ReadPixels(new Rect(0,0,1672,941),0,0);tex.Apply();File.WriteAllBytes(path,tex.EncodeToPNG());RenderTexture.active=previous;cam.targetTexture=null;UnityEngine.Object.DestroyImmediate(tex);rt.Release();UnityEngine.Object.DestroyImmediate(rt);
+            var rt = RenderTexture.GetTemporary(1672, 941, 24);
+            var previous = RenderTexture.active;
+            var target = cam.targetTexture;
+            var tex = new Texture2D(1672, 941, TextureFormat.RGB24, false);
+            try
+            {
+                cam.targetTexture = rt;
+                Canvas.ForceUpdateCanvases();
+                RenderPipeline.SubmitRenderRequest(cam, new UniversalRenderPipeline.SingleCameraRequest { destination = rt });
+                RenderTexture.active = rt;
+                tex.ReadPixels(new Rect(0, 0, 1672, 941), 0, 0);
+                tex.Apply();
+                File.WriteAllBytes(path, tex.EncodeToPNG());
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                cam.targetTexture = target;
+                UnityEngine.Object.DestroyImmediate(tex);
+                RenderTexture.ReleaseTemporary(rt);
+            }
         }
     }
 }

@@ -43,10 +43,19 @@ namespace JinlingKnot.Editor
                 string key=d.water?"water":ColorUtility.ToHtmlStringRGB(d.color)+"_"+d.emission.ToString("F2",System.Globalization.CultureInfo.InvariantCulture);
                 if(!mats.TryGetValue(key,out var material))
                 {
-                    material=new Material(Shader.Find(d.water?"Jinling/Water":"Jinling/City")){name=key};material.SetColor("_Color",ArtColor(d.color));material.SetFloat("_Glow",Mathf.Min(.12f,d.emission));
+                    material=new Material(Shader.Find(d.water?"Jinling/Water":"Jinling/City")){name=key};
+                    if (!d.water)
+                    {
+                        material.SetColor("_Color", ArtColor(d.color));
+                        material.SetFloat("_Glow", Mathf.Min(.12f, d.emission));
+                    }
                     AssetDatabase.CreateAsset(material,Root+"/Generated/Materials/"+key+".mat");mats[key]=material;
                 }
-                var o=new GameObject(d.water?"River":"Architecture "+i);o.transform.SetParent(d.group<0?city.transform:city.groups[d.group].root,false);o.AddComponent<MeshFilter>().sharedMesh=mesh;o.AddComponent<MeshRenderer>().sharedMaterial=material;
+                var o=new GameObject(d.water?"River":"Architecture "+i);o.transform.SetParent(d.group<0?city.transform:city.groups[d.group].root,false);o.AddComponent<MeshFilter>().sharedMesh=mesh;
+                var renderer = o.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                if (i == 183) city.willowTrunks = renderer;
+                if (i == 184) city.willowLeaves = renderer;
             }
             city.materials=new List<Material>(mats.Values).ToArray();
             // Restore Chinese plaques omitted by mesh extraction (Label3D is text, not geometry).
@@ -61,15 +70,15 @@ namespace JinlingKnot.Editor
         }
         static Color ArtColor(Color c)
         {
-            // Recolor existing authored meshes; no new architecture is synthesized.
-            if(c.r>.9f&&c.g>.65f)return new Color(1f,.83f,.44f);
-            if(c.r>.65f&&c.g<c.r*.55f)return new Color(.94f,.25f,.075f);
-            if(c.r>.7f&&c.g>.65f)return new Color(.97f,.88f,.67f);
-            if(c.r>.6f&&c.g>.4f)return new Color(.78f,.59f,.29f);
-            if(c.r>.35f&&c.g<c.r*.65f)return new Color(.48f,.23f,.13f);
-            if(c.g>c.r*1.2f)return new Color(.17f,.40f,.26f);
-            if(c.r<.3f)return new Color(.065f,.24f,.17f);
-            return Color.Lerp(new Color(.48f,.60f,.40f),new Color(.96f,.87f,.67f),Mathf.InverseLerp(.34f,.65f,c.r));
+            // Keep regenerated scenes in the same daylight palette.
+            if (c.r > .9f || (c.r > .65f && c.g < c.r * .55f)) return new Color(1f, 0.79f, 0.28f);
+            if (c.r > .7f && c.g > .65f) return new Color(0.99f, 0.94f, 0.81f);
+            if (c.r > .6f && c.g > .4f) return new Color(0.96f, 0.82f, 0.57f);
+            if (c.r > .35f && c.g < c.r * .65f) return new Color(0.42f, 0.41f, 0.68f);
+            if (c.g > c.r * 1.2f) return new Color(0.21f, 0.54f, 0.73f);
+            if (c.r < .40f) return new Color(0.44f, 0.67f, 0.8f);
+            if (c.r < .5f) return new Color(0.64f, 0.75f, 0.87f);
+            return new Color(0.82f, 0.86f, 0.92f);
         }
         static void AddPlaque(CityRig city,string text,Vector3 pos,float scale,Quaternion rotation)
         {

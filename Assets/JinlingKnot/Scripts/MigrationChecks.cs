@@ -17,6 +17,12 @@ namespace JinlingKnot
         public static void Run(KnotGame game,string directory)
         {
             checks=0;var route=game.Route;var d=route.data;
+            var trunks = game.city.willowTrunks;
+            var leaves = game.city.willowLeaves;
+            Check(trunks && leaves && trunks.enabled && !leaves.enabled &&
+                trunks.sharedMaterial.GetFloat("_VertexInk") == 1 &&
+                trunks.GetComponent<MeshFilter>().sharedMesh.vertexCount > 0,
+                "riverbank willows active (bind CityRig to trunk 183 and leaves 184 in the scene and ProjectSetup)");
             Check(d.turns.Length==13&&d.crossings.Length==13&&d.optionalEvents.Length==28,"original action counts");
             Check(d.pullFrames==241&&d.pullNodes==1251,"full contact simulation retained");
             for(int i=0;i<d.events.Length;i++)Check(Mathf.Abs(route.DistanceAt(d.events[i].time)-d.events[i].distance)<.001f,"beat distance "+i);

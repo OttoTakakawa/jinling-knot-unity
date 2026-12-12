@@ -28,5 +28,5 @@ Material:
     - _Darkness: 0
     - _Glow: 0
     m_Colors:
-    - _Color: {r: 0.17, g: 0.4, b: 0.26, a: 1}
+    - _Color: {r: 0.21, g: 0.54, b: 0.73, a: 1}
   m_BuildTextureStacks: []

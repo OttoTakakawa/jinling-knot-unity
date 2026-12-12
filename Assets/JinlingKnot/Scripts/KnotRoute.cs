@@ -52,6 +52,52 @@ namespace JinlingKnot
             int i = (f * data.pullNodes + n) * 4;
             return new Vector3(pull[i], pull[i + 1], -pull[i + 2]);
         }
+        // Tightening slides the first knot through its crossings. Follow the two intersecting
+        // segments in the XZ plane from one cached frame to the next, independent of playback FPS.
+        internal float[,] LowerStrandTracks()
+        {
+            var tracks = new float[data.pullFrames, data.crossings.Length];
+            for (int c = 0; c < data.crossings.Length; c++)
+            {
+                var crossing = data.crossings[c];
+                int first = Index(data.pullDistances, crossing.first);
+                int second = Index(data.pullDistances, crossing.distance);
+                for (int frame = 0; frame < data.pullFrames; frame++)
+                {
+                    if (TryTrack(frame, ref first, ref second, crossing.side > 0, out tracks[frame, c])) continue;
+                    // An edited cache can lose a crossing. Do not break gameplay for a missing ink accent.
+                    tracks[frame, c] = -1;
+                }
+            }
+            return tracks;
+        }
+
+        static float CrossXZ(Vector3 a, Vector3 b) => a.x * b.z - a.z * b.x;
+
+        bool TryTrack(int frame, ref int first, ref int second, bool lowerFirst, out float lower)
+        {
+            int last = data.pullNodes - 2;
+            for (int a = Math.Max(0, first - 2); a <= Math.Min(last, first + 2); a++)
+            {
+                Vector3 p = PullNode(a, frame), u = PullNode(a + 1, frame) - p;
+                for (int b = Math.Max(0, second - 2); b <= Math.Min(last, second + 2); b++)
+                {
+                    Vector3 q = PullNode(b, frame), v = PullNode(b + 1, frame) - q;
+                    float det = CrossXZ(u, v);
+                    if (Math.Abs(det) < 1e-8f) continue;
+                    float s = CrossXZ(q - p, v) / det, t = CrossXZ(q - p, u) / det;
+                    if (s < 0 || s > 1 || t < 0 || t > 1) continue;
+                    first = a;
+                    second = b;
+                    int i = lowerFirst ? a : b;
+                    lower = Mathf.Lerp(data.pullDistances[i], data.pullDistances[i + 1], lowerFirst ? s : t);
+                    return true;
+                }
+            }
+            lower = 0;
+            return false;
+        }
+
         public Vector3 Pull(float d, float amount)
         {
             if (pull == null) return Position(d);

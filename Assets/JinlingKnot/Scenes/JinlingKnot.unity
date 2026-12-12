@@ -1521,6 +1521,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 2edd6df3e6ebe4048a21a2f3197aa207, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  willowTrunks: {fileID: 265445049}
+  willowLeaves: {fileID: 181390097}
   groups:
   - root: {fileID: 881990012}
     start: 53.166515

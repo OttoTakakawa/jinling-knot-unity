@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.EventSystems;
 
 namespace JinlingKnot
@@ -10,6 +11,8 @@ namespace JinlingKnot
     public enum RunState { Ready, Playing, Paused, Failed, Revealing, Complete }
     public sealed class KnotGame : MonoBehaviour
     {
+        static readonly Color Horizon = new Color(.67f, .87f, .88f);
+        static readonly Color Finale = new Color(.095f, .15f, .32f);
         public CityRig city;
         public GameObject menuPrefab,hudPrefab,pausePrefab,completePrefab,retryPrefab;
         public KnotRoute Route {get;private set;}
@@ -58,7 +61,7 @@ namespace JinlingKnot
         string captureDirectory;
         bool capture, capturedMid,capturedEnd,checkingUI,capturedVfx,capturedWeave;
         Dictionary<string,AudioClip> tones=new Dictionary<string,AudioClip>();
-        readonly Color jade=new Color(.58f,.89f,.87f), gold=new Color(.94f,.68f,.31f);
+        readonly Color jade=new Color(.58f,.89f,.87f), gold=new Color(1f,.79f,.22f);
         public bool IsPanorama => State==RunState.Revealing||State==RunState.Complete;
         void Awake()
         {
@@ -84,7 +87,7 @@ namespace JinlingKnot
         }
         GameObject Ball(string name,Vector3 scale,Material mat,Transform parent=null)
         {
-            var o=GameObject.CreatePrimitive(PrimitiveType.Sphere);o.name=name;o.transform.SetParent(parent,false);o.transform.localScale=scale;
+            var o=GameObject.CreatePrimitive(PrimitiveType.Sphere);o.name=name;o.layer=30;o.transform.SetParent(parent,false);o.transform.localScale=scale;
             Destroy(o.GetComponent<Collider>());o.GetComponent<Renderer>().sharedMaterial=mat;return o;
         }
         Transform Ring(string name,float radius,Material material)
@@ -93,18 +96,25 @@ namespace JinlingKnot
             for(int i=0;i<48;i++){float a=i*Mathf.PI*2/48;lr.SetPosition(i,new Vector3(Mathf.Cos(a)*radius,0,Mathf.Sin(a)*radius));}
             o.transform.SetParent(transform,false);return o.transform;
         }
+        void OnDestroy()
+        {
+            if (ropeMaterial) Destroy(ropeMaterial);
+        }
         void BuildWorld()
         {
             RenderSettings.ambientMode=UnityEngine.Rendering.AmbientMode.Flat;RenderSettings.ambientLight=new Color(.85f,.88f,.72f);RenderSettings.ambientIntensity=1;
             RenderSettings.fog=false;RenderSettings.skybox=null;
             var sun=new GameObject("Lantern sunset").AddComponent<Light>();sun.type=LightType.Directional;sun.color=new Color(.98f,.77f,.53f);sun.intensity=.65f;sun.transform.rotation=Quaternion.Euler(60,25,0);sun.shadows=LightShadows.None;
-            cam=new GameObject("Main Camera").AddComponent<Camera>();cam.tag="MainCamera";cam.clearFlags=CameraClearFlags.SolidColor;cam.backgroundColor=new Color(.16f,.36f,.27f);cam.fieldOfView=48;cam.nearClipPlane=.1f;cam.farClipPlane=250;cam.gameObject.AddComponent<AudioListener>();cam.depthTextureMode=DepthTextureMode.Depth;
+            cam=new GameObject("Main Camera").AddComponent<Camera>();cam.tag="MainCamera";cam.clearFlags=CameraClearFlags.SolidColor;cam.backgroundColor=Horizon;cam.fieldOfView=48;cam.nearClipPlane=.1f;cam.farClipPlane=250;cam.gameObject.AddComponent<AudioListener>();
+            var cameraData = cam.GetUniversalAdditionalCameraData();
+            cameraData.requiresDepthTexture = false;
+            cameraData.requiresColorTexture = false;
             foreach(var renderer in city.GetComponentsInChildren<Renderer>(true))if(renderer.sharedMaterial&&renderer.sharedMaterial.shader.name=="Jinling/Water")renderer.gameObject.AddComponent<RiverReflection>();
             player=Ball("Golden thread head",Vector3.one*.46f,Flat(gold,.45f)).transform;player.SetParent(transform,false);
             var bead=Ball("Direction bead",Vector3.one*.11f,Flat(new Color(1,.94f,.77f)),player);bead.transform.localPosition=Vector3.forward*.5f;bead.transform.localScale=Vector3.one*(.11f/.46f);
             var band=Ring("Head equatorial band",.52f,Flat(new Color(.55f,.19f,.16f)));band.SetParent(player,false);band.localRotation=Quaternion.Euler(90,0,0);band.GetComponent<LineRenderer>().widthMultiplier=.035f;
             tail=Ball("Stationary tail cap",Vector3.one*.33f,Flat(gold)).transform;tail.SetParent(transform,false);
-            ropeMaterial=new Material(Shader.Find("Jinling/Silk"));
+            ropeMaterial = Instantiate(Resources.Load<Material>("JinlingSilk"));
             rope=new GameObject("Permanent rope").AddComponent<RopeMesh>();rope.transform.SetParent(transform,false);rope.Initialize(Route,ropeMaterial);
             hitRing=Ring("Touch pulse",.4f,Flat(gold,.7f));hitRing.gameObject.SetActive(false);
             bendRing=Ring("Next bend",.48f,Flat(gold,.4f));
@@ -122,7 +132,7 @@ namespace JinlingKnot
             if (!optionalMarkerMaterial) optionalMarkerMaterial=Flat(jade,.5f);
             var optionalMat=optionalMarkerMaterial;
             for(int i=0;i<optional.Length;i++){optionalRings[i]=Ring("Optional touch "+i,.3f,optionalMat);optionalRings[i].position=Route.Position(Route.data.optionalEvents[i].distance)+Vector3.up*.21f;}
-            int count=Mathf.CeilToInt(Route.data.wrapStart/.72f);guides=new GameObject[count];guideDs=new float[count];if (!guideMaterial) guideMaterial=Flat(new Color(.55f,.70f,.66f),.3f);var guideMat=guideMaterial;
+            int count=Mathf.CeilToInt(Route.data.wrapStart/.72f);guides=new GameObject[count];guideDs=new float[count];if (!guideMaterial) guideMaterial=Flat(new Color(1f,.90f,.61f),.3f);var guideMat=guideMaterial;
             for(int i=0;i<count;i++)
             {
                 float d=i*.72f;guideDs[i]=d;
@@ -155,7 +165,7 @@ namespace JinlingKnot
             city.Darkness(0);city.Reveal(0);rope.UpdateRope(0,-1);ropeMaterial.SetFloat("_Clock",0);
             player.position=Route.Position(0)+Vector3.up*.14f;player.rotation=Quaternion.LookRotation(Route.Tangent(0));player.localScale=Vector3.one*.001f;
             tail.position=player.position;tail.gameObject.SetActive(false);heading=Route.Tangent(0);focus=player.position+heading*3.3f;
-            cam.fieldOfView=48;cam.backgroundColor=new Color(.16f,.36f,.27f);Follow(0,true);UpdateMarkers();
+            cam.fieldOfView=48;cam.backgroundColor=Horizon;Follow(0,true);UpdateMarkers();
         }
         bool transitionLocked;
         public void SetTransitionLock(bool locked)
@@ -229,7 +239,7 @@ namespace JinlingKnot
             tail.gameObject.SetActive(true);tail.position=Route.Pull(0,amount)+Vector3.up*.14f;tail.localScale=Vector3.one*.33f;
             float t=Mathf.SmoothStep(0,1,Mathf.Clamp01(Presentation/4.8f));
             cam.transform.position=Vector3.Lerp(revealOrigin,new Vector3(0,62,-8),t);cam.transform.LookAt(Vector3.Lerp(revealFocus,new Vector3(0,0,-2),t));cam.fieldOfView=Mathf.Lerp(48,43,t);
-            float dark=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.5f,4.5f,Presentation));city.Darkness(dark);cam.backgroundColor=Color.Lerp(new Color(.16f,.36f,.27f),new Color(.055f,.19f,.135f),dark);
+            float dark=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.5f,4.5f,Presentation));city.Darkness(dark);cam.backgroundColor=Color.Lerp(Horizon,Finale,dark);
             if(amount>=1){State=RunState.Complete;Status="绳结收紧 · 一线成结";}
         }
         float InputTime => Mathf.Max(RunTime,(float)(AudioSettings.dspTime-dspOrigin));

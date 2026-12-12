@@ -1,21 +1,54 @@
-Shader "Jinling/ContactRipple" {
- Properties { _Darkness("Darkness",Range(0,1))=0 _Color("Foam",Color)=(.84,.94,.83,.8) }
- SubShader {Tags{"Queue"="Transparent+4" "RenderType"="Transparent"} Blend SrcAlpha OneMinusSrcAlpha ZWrite Off Cull Off
- Pass { CGPROGRAM
- #pragma vertex vert
- #pragma fragment frag
- #include "UnityCG.cginc"
- float4 _Color;float _Darkness;
- struct v2f{float4 pos:SV_POSITION;float2 uv:TEXCOORD0;};
- v2f vert(appdata_base v){v2f o;o.pos=UnityObjectToClipPos(v.vertex);o.uv=v.texcoord.xy*2-1;return o;}
- fixed4 frag(v2f i):SV_Target{
- float r=length(i.uv);float a=atan2(i.uv.y,i.uv.x);
- float wave=frac(r*4-_Time.y*.35);float aa=max(fwidth(wave),.025);
- float lines=(1-smoothstep(.045,.045+aa,abs(wave-.5)));
- float breaks=smoothstep(-.5,.15,sin(a*6+r*9+_Time.y*.2));
- float fade=smoothstep(.35,.55,r)*(1-smoothstep(.78,1,r));
- return fixed4(_Color.rgb,lines*breaks*fade*_Color.a*(1-_Darkness));
- }
- ENDCG }
- }
+Shader "Jinling/ContactRipple"
+{
+    Properties
+    {
+        [MainColor] _Color("船边水纹", Color) = (.84,.94,.83,.65)
+        [HideInInspector] _Darkness("收束", Range(0,1)) = 0
+    }
+
+    SubShader
+    {
+        Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Transparent" "Queue"="Transparent+4" }
+        Pass
+        {
+            Name "ContactRippleInk"
+            Tags { "LightMode"="SRPDefaultUnlit" }
+            Cull Off
+            ZTest LEqual
+            ZWrite Off
+            Blend SrcAlpha OneMinusSrcAlpha
+
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+
+            CBUFFER_START(UnityPerMaterial)
+                float4 _Color;
+                float _Darkness;
+            CBUFFER_END
+
+            struct Varyings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            Varyings Vert(float3 positionOS : POSITION, float2 uv : TEXCOORD0)
+            {
+                Varyings o;
+                o.positionCS = TransformObjectToHClip(positionOS);
+                o.uv = uv * 2 - 1;
+                return o;
+            }
+
+            half4 Frag(Varyings i) : SV_Target
+            {
+                float r = length(i.uv);
+                float wave = abs(frac(r * 4 - _Time.y * .35) - .5);
+                float aa = max(fwidth(r) * 4, .025);
+                float ring = 1 - smoothstep(.035, .035 + aa, wave);
+                float gaps = smoothstep(-.5, .15, sin(i.uv.x * 8 + r * 9 + _Time.y * .2));
+                float fade = smoothstep(.35, .55, r) * (1 - smoothstep(.78, 1, r));
+                return half4(_Color.rgb, ring * gaps * fade * _Color.a * (1 - _Darkness));
+            }
+            ENDHLSL
+        }
+    }
 }
