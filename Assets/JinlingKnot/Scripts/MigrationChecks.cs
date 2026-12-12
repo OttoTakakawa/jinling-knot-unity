@@ -46,11 +46,15 @@ namespace JinlingKnot
         {
             var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool sounds = game.Sounds;
+            bool auto = game.AutoPlayEnabled;
             game.ResetGame();
-            game.SetTransitionLock(true);
+            if (auto) game.ToggleAutoPlay();
             if (sounds) game.ToggleSound();
             try
             {
+                VerifyPausedAutoPlay(game);
+                game.SetTransitionLock(true);
+                VerifyCues(game);
                 for (int level = 1; level <= KnotLevels.Count; level++)
                 {
                     string label = $"level {level} {KnotLevels.Title(level)}: ";
@@ -66,6 +70,9 @@ namespace JinlingKnot
                           game.CrossingsPassed == 0 && game.OptionalHits == 0, label + "clear previous run on switch");
                     Check(d.points.Length == source.points.Length && game.Route.Total == source.distances[source.distances.Length - 1] &&
                           d.events.Length == source.events.Length, label + "load the selected route");
+                    if (level >= 9)
+                        Check(game.Route.HasPullDelays && d.pullDuration == 5f,
+                            label + "rebuild the staged pull with preview_butterfly.py --install");
                     string key = game.SaveKey;
                     Check(!string.IsNullOrWhiteSpace(key) && key == KnotLevels.SaveKey(level) && keys.Add(key) &&
                           (level > 2 || key == $"Qinhuai{level:00}"), label + "use a unique key and preserve legacy saves");
@@ -79,23 +86,100 @@ namespace JinlingKnot
                     Check(d.pullDuration > 0, label + "set a positive tightening duration");
                     game.Present(d.pullDuration * .5f);
                     Check(game.State == RunState.Revealing, label + "tighten before completion");
-                    game.Present(d.pullDuration * .5f + .1f);
+                    game.Present(d.pullDuration * .5f);
                     Check(game.State == RunState.Complete && game.UsedAutoPlay, label + "finish without recording a best");
+                    game.Present(1.875f);
+                    Check(!game.ResultsReady, label + "keep the finished knot visible before showing results");
+                    game.Present(.125f);
+                    Check(game.ResultsReady, label + "show results two seconds after tightening");
 
                     // Only demos reach Complete. Never expose a manual test result to the save path.
                     Manual(game, 0, false, true);
-                    Check(!game.Demo && !game.UsedAutoPlay && PerfectRun(game, d), label + "manual inputs on every beat");
+                    Check(!game.ResultsReady && !game.Demo && !game.UsedAutoPlay && PerfectRun(game, d), label + "manual inputs on every beat");
                 }
             }
             finally
             {
                 if (game.Level == 1) game.ResetGame();
                 else game.SelectLevel(1);
+                if (game.AutoPlayEnabled != auto) game.ToggleAutoPlay();
                 if (sounds) game.ToggleSound();
                 game.SetTransitionLock(false);
             }
             Check(game.Level == 1 && game.State == RunState.Ready && game.SaveKey == "Qinhuai01" &&
                   game.Score == 0 && game.Route.data.turns.Length == 13, "restore first level for UI capture");
+        }
+
+        static void VerifyPausedAutoPlay(KnotGame game)
+        {
+            // Use the same transition lock as the pause and resume buttons.
+            void PauseOrResume()
+            {
+                game.SetTransitionLock(true);
+                game.Pause();
+                game.SetTransitionLock(false);
+            }
+
+            game.StartGame(false);
+            PauseOrResume();
+            game.ToggleAutoPlay();
+            Check(game.State == RunState.Paused && game.Demo && !game.UsedAutoPlay, "defer demo takeover while paused");
+            game.ToggleAutoPlay();
+            PauseOrResume();
+            game.StepTo(game.Route.data.optionalEvents[0].time);
+            game.Tap(game.RunTime);
+            Check(!game.Demo && !game.UsedAutoPlay && game.OptionalHits == 1 && game.Score == 100,
+                "undo a paused toggle without losing manual score eligibility");
+
+            PauseOrResume();
+            game.ToggleAutoPlay();
+            PauseOrResume();
+            game.StepTo(game.Route.bendTimes[0] + .05f);
+            Check(game.Demo && game.UsedAutoPlay && game.Bends == 1, "exclude a resumed demo from best scores");
+            game.ToggleAutoPlay();
+            Check(!game.Demo && game.UsedAutoPlay, "taking over again must not restore score eligibility");
+            game.ResetGame();
+        }
+
+        static bool CueAt(KnotGame game, string expected, float beat)
+        {
+            return game.TryGetCue(out var action, out var seconds) &&
+                   action == expected && Mathf.Abs(seconds - (beat - game.RunTime)) < .0001f;
+        }
+
+        // The first chart has overlapping tap and turn windows, then four automatic crossings.
+        static void VerifyCues(KnotGame game)
+        {
+            game.StartGame(false);
+            game.Pause();
+            Check(!game.TryGetCue(out _, out _), "hide cues while paused");
+            game.Pause();
+            game.StepTo(1.1f);
+            Check(CueAt(game, "轻点", 1), "keep a late tap in its window");
+            game.StepTo(1.22f);
+            Check(CueAt(game, "续弯", 1.5f), "prioritize the required bend over the previous optional tap");
+            game.Tap(game.RunTime);
+            Check(CueAt(game, "轻点", 2), "advance immediately after an early bend");
+            game.StepTo(2.26f);
+            Check(CueAt(game, "轻点", 2.5f), "match the nearest tap in overlapping windows");
+            game.Tap(game.RunTime);
+            game.StepTo(2.31f);
+            Check(CueAt(game, "轻点", 3.25f), "skip expired and previously played taps");
+            game.ToggleAutoPlay();
+            game.StepTo(2.4f);
+            Check(game.OptionalHits == 1, "auto-play must not award expired taps on takeover");
+            game.StepTo(16.5f);
+            game.ToggleAutoPlay();
+            Check(CueAt(game, "上穿", 16.75f), "offer the first upper crossing");
+            game.MouseWeave(game.RunTime);
+            int score = game.Score;
+            game.Weave(-1, game.RunTime);
+            Check(game.Score == score && CueAt(game, "下穿", 17.5f), "ignore duplicate input on an armed crossing");
+            game.StepTo(17.5f + .3f);
+            Check(CueAt(game, "下穿", 17.5f), "keep a late required crossing through the last playable instant");
+            game.StepTo(17.81f);
+            Check(game.State == RunState.Failed && !game.TryGetCue(out _, out _), "expire the crossing and hide cues on failure");
+            game.ResetGame();
         }
 
         static bool PerfectRun(KnotGame game, RouteData d)
@@ -113,13 +197,23 @@ namespace JinlingKnot
             if (includeOptional)
                 foreach (var e in game.Route.data.optionalEvents) events.Add((e, true));
             events.Sort((a,b)=>a.note.time.CompareTo(b.note.time));
+            bool cuesMatch = true;
             foreach(var (e, tap) in events)
             {
                 float t=e.time+offset;game.StepTo(t);
                 if(game.State!=RunState.Playing)return;
+                if (includeOptional)
+                {
+                    string expected = tap ? (e.action == "turn" ? "续弯" : "轻点")
+                        : (game.Route.data.crossings[e.index].side > 0 ? "上穿" : "下穿");
+                    cuesMatch &= CueAt(game, expected, e.time);
+                }
                 if(tap)game.Tap(t);
                 else {float side=game.Route.data.crossings[e.index].side;game.Weave(wrongCrossing?-side:side,t);}
             }
+            if (includeOptional)
+                Check(cuesMatch && !game.TryGetCue(out _, out _),
+                    $"level {game.Level}: match all playable beats and never prompt automatic crossings");
             game.StepTo(game.Route.data.endTime+.1f);
         }
     }

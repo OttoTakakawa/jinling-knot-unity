@@ -6,7 +6,7 @@ import uuid
 
 import numpy as np
 
-from compose_levels import PIECES, RES, distance_at, intersections
+from compose_levels import RES, distance_at, intersections
 
 
 def require(ok, message):
@@ -78,8 +78,18 @@ def check_weave(d):
     side = np.array([c["side"] for c in contacts])
     require(len(side) and np.isin(side, [-1, 1]).all(), "supply a signed side for every crossing")
     samples = np.arange(len(ds))
-    for t in np.linspace(0, 1, 9):
-        pose = start + (end - start) * (t*t*(3 - 2*t))
+    delay = np.asarray(d.get("pullDelays", []), float)
+    if delay.size:
+        require(delay.shape == ds.shape and np.all((delay >= 0) & (delay <= .30)),
+                "supply a pull delay in [0, .30] for every node")
+        require(np.ptp(end[:, 2]) <= .72*np.ptp(start[:, 2])
+                and np.min((end-start)[[0, -1], 0]) >= 1,
+                "tighten the body by at least 28% and draw both tails out")
+    for t in (np.r_[np.linspace(0, 1, 25), .97] if delay.size else np.linspace(0, 1, 9)):
+        # Same phased draw-in and final recoil as KnotRoute.Pull.
+        u = np.clip((t-delay[:, None])/.64, 0, 1) if delay.size else t
+        settle = .012*np.sin(np.pi*np.clip((t-.94)/.06, 0, 1))**2 if delay.size else 0
+        pose = start + (end - start) * (u*u*(3 - 2*u) + settle)
         hits = intersections(pose[:, 2] + 1j*pose[:, 0])
         require(len(hits) == len(side), f"pull {t:.0%}: found {len(hits)} crossings, expected {len(side)}")
         nodes = np.array(hits)[:, :2]
@@ -116,10 +126,17 @@ def main():
         match = re.search(rb"^guid: ([0-9a-fA-F]{32})\s*$", meta.read_bytes(), re.M)
         if match:
             guids.setdefault(match[1].decode().lower(), []).append(meta)
-    for number in PIECES:
+    catalog = (RES.parent / "Scripts/KnotLevels.cs").read_text(encoding="utf-8")
+    count = int(re.search(r"const int Count = (\d+);", catalog)[1])
+    require(count >= 11, "restore the three final knots in KnotLevels.cs")
+    for number in range(3, count + 1):
         route, music = RES / f"Route{number:02}.json", RES / f"Weave{number:02}.ogg"
         try:
             d = json.loads(route.read_bytes())
+            if 9 <= number <= 11:
+                require(d.get("pullDelays") and d["pullDuration"] == 5 and
+                        len(d["crossings"]) == {9: 34, 10: 6, 11: 18}[number],
+                        "rebuild the staged knot with preview_butterfly.py --install")
             gap = check_timing(d)
             check_weave(d)
             seconds = audio_duration(music)

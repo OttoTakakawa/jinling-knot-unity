@@ -14,6 +14,7 @@ namespace JinlingKnot
         public Beat[] events, optionalEvents;
         public ScoreNote[] notes;
         public float wrapStart, endTime, pullDuration;
+        public float[] pullDelays;
         public int pullFrames, pullNodes;
     }
     // Coordinates are converted once from Godot RH to Unity LH by reflecting Z.
@@ -23,6 +24,7 @@ namespace JinlingKnot
         public readonly float[] bendTimes, weaveTimes;
         readonly float[] pull;
         readonly int firstCachedFrame;
+        internal bool HasPullDelays => data.pullDelays != null && data.pullDelays.Length > 0;
         public float Total => data.distances[data.distances.Length - 1];
         public KnotRoute(string resource = "Route", bool previewOnly = false)
         {
@@ -32,6 +34,10 @@ namespace JinlingKnot
             if (data.tightened != null && data.tightened.Length > 0)
             {
                 // Both poses share an arc-length grid. Preserve the original over/under order.
+                if (HasPullDelays &&
+                    (data.pullDelays.Length != data.pullNodes ||
+                     Array.Exists(data.pullDelays, x => !(x >= 0 && x <= .30f))))
+                    throw new InvalidOperationException($"Check the per-node pull delays in {resource}");
                 if (data.pullFrames != 2 || data.pullNodes != data.points.Length ||
                     data.pullNodes != data.tightened.Length || data.pullNodes != data.pullDistances.Length)
                     throw new InvalidOperationException($"Inconsistent tightening poses in {resource}");
@@ -118,16 +124,38 @@ namespace JinlingKnot
             float t = Mathf.Clamp01(amount);
             return pull == null ? t * t * (3f - 2f * t) : t * (data.pullFrames - 1);
         }
+        // A contact pair shares nearly the same delay. The close weave
+        // seats first and the ears follow, then the tension settles.
+        Vector3 DrawIn(int i, float amount, float settle)
+        {
+            float t = Mathf.Clamp01((amount - data.pullDelays[i]) / .64f);
+            return data.points[i] + (data.tightened[i] - data.points[i]) * (t*t*(3-2*t) + settle);
+        }
+
         public Vector3 Pull(float d, float amount)
         {
             if (data.pullFrames == 0) return Position(d);
             int i = Index(data.pullDistances, d);
             float u = Mathf.InverseLerp(data.pullDistances[i], data.pullDistances[i + 1], d);
+            if (HasPullDelays && pull == null)
+            {
+                float settle = amount > .94f && amount < 1 ? Mathf.Sin(Mathf.PI*(amount-.94f)/.06f) : 0;
+                settle *= .012f * settle;
+                return Vector3.Lerp(DrawIn(i, amount, settle), DrawIn(i + 1, amount, settle), u);
+            }
             float frame = PullFrame(amount);
             int f = Mathf.Min((int)frame, data.pullFrames - 2);
             return Vector3.Lerp(Vector3.Lerp(PullNode(i, f), PullNode(i + 1, f), u), Vector3.Lerp(PullNode(i, f + 1), PullNode(i + 1, f + 1), u), frame - f);
         }
-        public Vector3 Display(float d, float amount) => amount < 0 ? Position(d) : Pull(d, amount);
+        // Compress only the rendered relief. Keep the original 3D arc lengths,
+        // crossing tests and pull cache independent of the oblique game camera.
+        internal const float Relief = .04f;
+        public Vector3 Display(float d, float amount = -1)
+        {
+            Vector3 point = amount < 0 ? Position(d) : Pull(d, amount);
+            point.y = .90f + (point.y - .90f) * Relief;
+            return point;
+        }
         public Vector3 Tangent(float d, float amount = -1) => (Display(Mathf.Min(Total, d + .12f), amount) - Display(Mathf.Max(0, d - .12f), amount)).normalized;
         public float DistanceAt(float time)
         {

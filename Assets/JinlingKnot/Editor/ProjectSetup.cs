@@ -22,11 +22,6 @@ namespace JinlingKnot.Editor
             Directory.CreateDirectory(Root+"/Generated/Meshes");Directory.CreateDirectory(Root+"/Generated/Materials");Directory.CreateDirectory(Root+"/Scenes");AssetDatabase.Refresh();
             var scene=EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,NewSceneMode.Single);
             var game=new GameObject("Jinling Knot").AddComponent<KnotGame>();
-            game.menuPrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/JinlingKnotUI/Prefabs/JinlingMainMenu.prefab");
-            game.hudPrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/JinlingKnotUI/Prefabs/HUD.prefab");
-            game.pausePrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/JinlingKnotUI/Prefabs/Paused.prefab");
-            game.completePrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/JinlingKnotUI/Prefabs/Completed.prefab");
-            game.retryPrefab=AssetDatabase.LoadAssetAtPath<GameObject>("Assets/JinlingKnotUI/Prefabs/Retry.prefab");
             var city=new GameObject("Qinhuai City").AddComponent<CityRig>();game.city=city;
             var desc=JsonUtility.FromJson<CityDescription>(Resources.Load<TextAsset>("City").text);
             city.groups=new CityGroup[desc.groups.Length];

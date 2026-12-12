@@ -62,13 +62,15 @@ def intersections(z):
         with np.errstate(divide="ignore", invalid="ignore"):
             s = (delta.conjugate()*b).imag / det
             t = (delta.conjugate()*a).imag / det
-        for k in np.flatnonzero((s >= 0) & (s < 1) & (t >= 0) & (t < 1)):
+        # Collinear runs can return spurious parameters from round-off in det.
+        transverse = abs(det) > 1e-8 * abs(a) * abs(b)
+        for k in np.flatnonzero(transverse & (s >= 0) & (s < 1) & (t >= 0) & (t < 1)):
             hits.append((i+s[k], i+2+k+t[k], abs(det[k])/(abs(a)*abs(b[k]))))
     return sorted(hits, key=lambda pair: pair[1])
 
 
-def thread(level):
-    z, final = design(level)
+def thread(level, poses=None):
+    z, final = design(level) if poses is None else poses
     hits = intersections(z)
     visits = sorted(q for a, b, _ in hits for q in (a, b))
     ss = np.arange(len(z))
@@ -146,10 +148,10 @@ def distance_at(time, times, ds, speeds):
             + t*t*((3-2*t)*ds[i+1]-(1-t)*dt*speeds[i+1]))
 
 
-def chart(level):
-    bpm, beats, spacing, motif = PIECES[level]
+def chart(level, *, poses=None, piece=None):
+    bpm, beats, spacing, motif = PIECES[level] if piece is None else piece
     duration = beats*60/bpm
-    z, final, y, ds, crossings = thread(level)
+    z, final, y, ds, crossings = thread(level, poses)
     if level == 6:
         # Two threads can pass in less than half a second. Let the inner
         # thread weave itself so the player can lead on the next accent.

@@ -1,3 +1,6 @@
+Qinhuai Serif is a static subset of Noto Serif SC.
+© 2017-2023 Adobe (http://www.adobe.com/).
+
 This Font Software is licensed under the SIL Open Font License,
 Version 1.1.
 

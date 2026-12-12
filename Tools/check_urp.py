@@ -35,6 +35,14 @@ def check_assets():
     for key, asset in [("m_CustomRenderPipeline", pipeline), ("UniversalRenderPipeline", settings)]:
         assert re.search(key + r":\s*\{[^}]*" + guid(asset), graphics), f"Assign {asset.name} in Graphics Settings"
     assert guid(renderer) in read(pipeline), "Assign JinlingRenderer in JinlingPipeline"
+    # URP 14 accesses the selected texture every frame even without any LOD groups.
+    textures = read(pipeline).partition("  m_Textures:\n")[2]
+    for field, reference in {
+        "blueNoise64LTex": "e3d24661c1e055f45a7560c033dbb837",
+        "bayerMatrixTex": "f9ee4ed84c1d10c49aabb9b210b0fc44",
+    }.items():
+        assert f"    {field}: {{fileID: 2800000, guid: {reference}, type: 3}}" in textures, (
+            f"Restore {field} in JinlingPipeline.asset to prevent a blank frame in URP")
     for override in re.findall(r"customRenderPipeline: (\{[^}]*\})", quality):
         assert override == "{fileID: 0}" or guid(pipeline) in override, "Remove incompatible Quality override"
     silk = GAME / "Resources/JinlingSilk.mat"
@@ -56,9 +64,9 @@ def compile_stages(data, fxc):
     assert json.loads(read(urp / "package.json"))["version"] == "14.0.12", "Select the matching Editor/Data"
     rendering = GAME / "Rendering"
     refs = {guid(rendering / "JinlingRenderer.asset")}
-    for folder in ("Runtime", "Shaders"):
+    for folder in ("Runtime", "Shaders", "Textures"):
         for meta in (urp / folder).rglob("*.meta"):
-            if meta.name.endswith((".shader.meta", ".cs.meta", ".asset.meta")):
+            if meta.name.endswith((".shader.meta", ".cs.meta", ".asset.meta", ".png.meta")):
                 refs.add(guid(meta.with_suffix("")))
     for asset in rendering.glob("*.asset"):
         missing = set(re.findall(r"guid: (\w+)", read(asset))) - refs

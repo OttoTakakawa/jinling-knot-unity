@@ -22,14 +22,17 @@ ROOTS = {
 }
 
 
-def render(level, route):
-    bpm, beats, _, motif = PIECES[level]
+def render(level, route, *, piece=None, roots=None, brightness=None):
+    bpm, beats, _, motif = PIECES[level] if piece is None else piece
+    if roots is None:
+        roots = ROOTS[level]
     beat = 60/bpm
     end = route["endTime"]
     rng = np.random.default_rng(level)
     mix = np.zeros((round((end+6.25)*RATE), 2))
     meter = 3 if level == 6 else 4
-    brightness = [.29, .40, .53, .35, .59, .48][level-3]
+    if brightness is None:
+        brightness = [.29, .40, .53, .35, .59, .48][level-3]
 
     def play(at, note, volume, pan, voice="string", length=1.65):
         start = round(at*RATE)
@@ -56,7 +59,7 @@ def render(level, route):
 
     for bar in range(beats//meter):
         at = bar*meter*beat
-        root = ROOTS[level][bar % 8] if bar < beats//meter-1 else 45
+        root = roots[bar % len(roots)] if bar < beats//meter-1 else 45
         play(at, root-12, .24, 0, length=2.1)
         play(at, root, .084, -.33, "air", (meter+1.2)*beat)
         play(at+.03, root+7, .07, .4, "air", (meter+.85)*beat)

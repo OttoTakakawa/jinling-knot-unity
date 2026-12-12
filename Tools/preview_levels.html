@@ -42,6 +42,8 @@ nav header {border-bottom:1px solid var(--rule);padding:0 0 21px}
 .row[aria-current=true]:after {content:"✧";margin-left:auto;margin-right:1em;font-size:26px;color:var(--gold)}
 @media(max-width:920px){main{grid-template-columns:1fr;gap:36px;max-width:680px;padding:26px 0}section{min-height:440px;height:72svh}
   nav{height:660px}.row{gap:14px}footer{gap:10px}header{gap:10px}small,.meta{font-size:12px}#play{width:44px;height:44px}}
+main.solo {grid-template-columns:1fr;width:min(1220px,89vw)}
+main.solo nav {display:none}
 </style>
 <main>
 <section>
@@ -66,6 +68,8 @@ if(!pieces.length) {
   throw new Error('Run Tools/preview_levels.py to embed the chart and music files');
 }
 const $=s=>document.querySelector(s), audio=$('audio'), slider=$('input'), hero=$('#hero');
+const solo=pieces.length===1;
+$('main').classList.toggle('solo',solo);
 const paper=document.createElement('canvas');
 paper.width=paper.height=200;
 const ctx=paper.getContext('2d'), noise=ctx.createImageData(200,200);
@@ -83,10 +87,116 @@ function distance(p,time){
   return (1-t)**2*((1+2*t)*p.beatDistances[i]+span*t*p.velocities[i])+
       t*t*((3-2*t)*p.beatDistances[i+1]-(1-t)*span*p.velocities[i+1]);
 }
+// Same camera for the loose and drawn poses. The moving gold stitches
+// follow material travelling outwards through the two halves of the knot.
+function study(canvas,p,time,mini){
+  const ctx=canvas.getContext('2d'), w=canvas.width,h=canvas.height;
+  const u=Math.min(1,Math.max(0,(time-p.endTime)/p.pullDuration));
+  const d=distance(p,time), stop=p.distances.findLastIndex(v=>v<=d);
+  const s=Math.min(w/p.frame[0],h/p.frame[1]);
+  const line=p.width*s, xy=[], length=[0];
+  const settle=.012*Math.sin(Math.PI*Math.max(0,(u-.94)/.06))**2;
+  ctx.clearRect(0,0,w,h);
+  for(let i=0;i<p.points.length;i++){
+    const a=p.points[i],b=p.tightened[i],t=Math.max(0,Math.min(1,(u-p.pullDelays[i])/.64));
+    const k=t*t*(3-2*t)+settle;
+    const x=w/2+s*(a.z+k*(b.z-a.z)),y=h/2+s*(a.x+k*(b.x-a.x)-p.frame[2]);
+    xy.push([x,y]);
+    if(i)length.push(length[i-1]+Math.hypot(x-xy[i-1][0],y-xy[i-1][1]));
+  }
+  ctx.lineCap=ctx.lineJoin='round';
+  function path(a,b){
+    ctx.beginPath();ctx.moveTo(...xy[a]);
+    for(let i=a+1;i<=b;i++)ctx.lineTo(...xy[i]);
+  }
+  if(stop+1<xy.length){
+    path(stop,xy.length-1);ctx.lineWidth=Math.max(1,line*.075);ctx.strokeStyle='#ffe7ab85';
+    ctx.setLineDash([line*.36,line*.55]);ctx.stroke();ctx.setLineDash([]);
+  }
+  const silk=ctx.createLinearGradient(w*.32,h*.86,w*.64,h*.12);
+  ['#56abfc','#6bd9ef','#94f5e3','#c3ffdc'].forEach((v,i)=>silk.addColorStop(i/3,v));
+  path(0,stop);ctx.strokeStyle=silk;ctx.lineWidth=line*.95;ctx.stroke();
+  function span(i,r){
+    let a=i,b=i;
+    while(a>0 && length[i]-length[a]<r)a--;
+    while(b<stop && length[b]-length[i]<r)b++;
+    return [a,b];
+  }
+  // A continuous ribbon with flush ends prevents one bridge's round
+  // cap from hiding the next crossing when the lattice closes.
+  const shade=new Float32Array(xy.length);
+  for(const [lo,hi,arrival,sine] of p.bridges){
+    if(d<arrival || hi>stop || lo>stop)continue;
+    const r=1.32*line/Math.max(.66,sine);
+    const [a,b]=span(lo,r);
+    for(let i=a;i<=b;i++){
+      const q=Math.abs(length[i]-length[lo])/r;
+      shade[i]=Math.max(shade[i],.99*Math.max(0,1-q*q)**2);
+    }
+  }
+  const edge=xy.map(([x,y],i)=>{
+    const a=xy[Math.max(0,i-1)],b=xy[Math.min(xy.length-1,i+1)];
+    const dx=b[0]-a[0],dy=b[1]-a[1],m=line*.5/Math.max(.001,Math.hypot(dx,dy));
+    return [x+dy*m,y-dx*m,x-dy*m,y+dx*m];
+  });
+  ctx.lineWidth=.9;
+  for(const i of p.order){
+    if(i>=stop)continue;
+    const a=edge[i],b=edge[i+1];
+    ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.lineTo(b[2],b[3]);ctx.lineTo(a[2],a[3]);ctx.closePath();
+    ctx.fillStyle=ctx.strokeStyle=silk;ctx.fill();ctx.stroke();
+    const value=(shade[i]+shade[i+1])*.5;
+    if(value>0){
+      ctx.fillStyle='rgba(19,49,110,'+value+')';ctx.fill();
+    }
+  }
+  ctx.fillStyle=silk;ctx.beginPath();ctx.arc(...xy[0],line*.5,0,2*Math.PI);ctx.fill();
+  if(u>0 && u<1 && !mini){
+    // Track bands by arc length, not by vertex ID. The centre is the
+    // reference point and the free ends take up slack on both sides.
+    const mid=length.at(-1)/2,gap=3.4*s;
+    ctx.lineWidth=Math.max(1.2,line*.095);
+    ctx.strokeStyle='rgba(255,237,163,'+Math.min(.94,12*u,10*(1-u))+')';
+    for(let i=1;i<xy.length-1;i++){
+      if(Math.floor((length[i]-mid)/gap)===Math.floor((length[i-1]-mid)/gap))continue;
+      const [x,y]=xy[i],dx=xy[i+1][0]-xy[i-1][0],dy=xy[i+1][1]-xy[i-1][1];
+      const m=.36*line/Math.max(.01,Math.hypot(dx,dy));
+      if(Math.abs(y-h/2)<2.4*s || Math.abs(x-w/2)>4*s)continue;
+      ctx.beginPath();ctx.moveTo(x-dy*m,y+dx*m);ctx.lineTo(x+dy*m,y-dx*m);ctx.stroke();
+    }
+  }
+  const [x,y]=xy[stop];
+  ctx.fillStyle='#ffe4a0';ctx.beginPath();ctx.arc(x,y,line*.54,0,2*Math.PI);ctx.fill();
+  if(time<p.endTime&&!mini){
+    ctx.fillStyle='#fffbe4';ctx.beginPath();
+    for(let i=0;i<8;i++){const r=line*(i%2?.43:1.22);ctx.lineTo(x+r*Math.cos(i*Math.PI/4),y+r*Math.sin(i*Math.PI/4))}
+    ctx.fill();
+  }
+}
+function prepareStudy(p){
+  const all=p.points.concat(p.tightened), ys=all.map(a=>a.x);
+  const top=Math.min(...ys), bottom=Math.max(...ys);
+  p.frame=[2*Math.max(...all.map(a=>Math.abs(a.z)))+2.7,bottom-top+2.5,(top+bottom)/2];
+  function at(d){
+    let i=p.distances.findIndex(x=>x>=d);
+    if(i>0 && d-p.distances[i-1]<p.distances[i]-d)i--;
+    return i;
+  }
+  function angle(i){
+    const a=p.points[i-1],b=p.points[i+1];
+    return Math.atan2(b.x-a.x,b.z-a.z);
+  }
+  p.bridges=p.crossings.map(c=>{
+    const a=at(c.first),b=at(c.distance);
+    return [c.side>0?a:b,c.side>0?b:a,c.distance,Math.abs(Math.sin(angle(a)-angle(b)))];
+  });
+}
 function knot(canvas,p,time,mini=false){
+  if(p.pullDelays)return study(canvas,p,time,mini);
   const ctx=canvas.getContext('2d'), w=canvas.width,h=canvas.height;
   const u=Math.min(1,Math.max(0,(time-p.endTime)/p.pullDuration)), t=u*u*(3-2*u);
-  const s=Math.min(w,h)/(mini?18.5:27-6*t), width=(mini ? .70 : .435)*s;
+  const s=solo && !mini ? Math.min(w/(26-6*t),h/(17-6*t)) : Math.min(w,h)/(mini?18.5:27-6*t);
+  const width=(mini ? .70 : .435)*s;
   const d=distance(p,time);
   ctx.clearRect(0,0,w,h);
   const points=p.points.map((v,i)=>{
@@ -165,7 +275,9 @@ $('#play').onclick=toggle;
 slider.oninput=()=>{started=true;audio.currentTime=Number(slider.value);draw()};
 onkeydown=e=>{if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle()}};
 for(const [i,p] of pieces.entries()){
+  if(p.pullDelays) prepareStudy(p);
   p.order=p.points.slice(1).map((_,i)=>i).sort((a,b)=>p.points[a].y-p.points[b].y);
+  if(!p.pullDelays){
   p.shadow=new Float32Array(p.points.length);
   p.arrival=new Float32Array(p.points.length);
   for(const c of p.crossings){
@@ -178,7 +290,9 @@ for(const [i,p] of pieces.entries()){
       }
     }
   }
+  }
   p.cues=p.events.concat(p.optionalEvents).sort((a,b)=>a.time-b.time);
+  if(solo) continue;
   const row=document.createElement('button');row.className='row';
   row.innerHTML='<span class="id">'+p.number+'</span><canvas width="240" height="240"></canvas><span><span class="title">'+p.title+
     '</span><small>'+p.bpm+' BPM　·　'+p.turns.length+' 弯　'+p.crossings.length+' 穿</small></span>';
@@ -188,6 +302,18 @@ for(const [i,p] of pieces.entries()){
 new ResizeObserver(()=>{
   hero.width=Math.round(hero.clientWidth*2);hero.height=Math.round(hero.clientHeight*2);draw();
 }).observe(hero);
-select(pieces.length-1);
+if(pieces[0].pullDelays){
+  $('nav').style.gridTemplateRows='auto repeat('+pieces.length+',1fr)';
+  const replay=document.createElement('button');
+  replay.textContent='重看收紧';
+  replay.className='gold';
+  replay.style.whiteSpace='nowrap';
+  replay.onclick=()=>{
+    started=true;audio.currentTime=current.endTime-.55;
+    if(audio.paused)toggle();else draw();
+  };
+  $('footer').appendChild(replay);
+}
+select(pieces[0].pullDelays?0:pieces.length-1);
 </script>
 </html>

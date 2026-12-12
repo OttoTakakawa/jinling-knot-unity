@@ -13,8 +13,8 @@ namespace JinlingKnot
     {
         static readonly Color Horizon = new Color(.67f, .87f, .88f);
         static readonly Color Finale = new Color(.095f, .15f, .32f);
+        const float MusicVolume = .7f, ResultsDelay = 2f;
         public CityRig city;
-        public GameObject menuPrefab,hudPrefab,pausePrefab,completePrefab,retryPrefab;
         public KnotRoute Route {get;private set;}
         public RunState State {get;private set;}
         public float Progress {get;private set;}
@@ -31,7 +31,7 @@ namespace JinlingKnot
         {
             if (State != RunState.Ready && State != RunState.Playing && State != RunState.Paused) return;
             AutoPlayEnabled = !(State == RunState.Ready ? AutoPlayEnabled : Demo); Demo = AutoPlayEnabled;
-            if (State != RunState.Ready && Demo) UsedAutoPlay = true;
+            if (State == RunState.Playing && Demo) UsedAutoPlay = true;
         }
         public void MouseWeave(float at)
         {
@@ -39,14 +39,68 @@ namespace JinlingKnot
         }
         public bool Sounds {get;private set;}=true;
         public float Presentation {get;private set;}
+        internal bool ResultsReady => State == RunState.Complete && Presentation >= Route.data.pullDuration + ResultsDelay;
         public string Feedback {get;private set;}="";
         public float FeedbackOpacity => Mathf.Clamp01(1-hitAge/.55f);
-        public int NextCrossing { get { for(int i=0;i<passed.Length;i++)if(!passed[i]&&!Route.data.crossings[i].automatic)return i; return -1; } }
-        public int NextOptional { get { for(int i=0;i<optional.Length;i++)if(!optional[i]&&Route.data.optionalEvents[i].time>=RunTime-.3f)return i;return -1; } }
+        public Vector3 ThreadHeadPosition => player.position;
+        public Camera ViewCamera => cam;
+        const float HitWindow = .3f;
+        public int NextCrossing
+        {
+            get
+            {
+                for (int i = weaveArmed + 1; i < passed.Length; i++)
+                    if (!passed[i] && !Route.data.crossings[i].automatic) return i;
+                return -1;
+            }
+        }
+        public int NextOptional => FindOptional(RunTime);
+
+        static bool InWindow(float at, float beat) => at >= beat - HitWindow && at <= beat + HitWindow;
+
+        // The first chart has taps half a second apart. In overlapping windows
+        // both the hint and the input must target the closest unplayed tap.
+        int FindOptional(float at)
+        {
+            int best = -1;
+            var taps = Route.data.optionalEvents;
+            for (int i = 0; i < taps.Length; i++)
+            {
+                float time = taps[i].time;
+                if (optional[i] || at > time + HitWindow) continue;
+                if (bendArmed && time < Route.bendTimes[Bends]) continue;
+                if (best < 0 || Mathf.Abs(time - at) < Mathf.Abs(taps[best].time - at)) best = i;
+                if (time >= at) break;
+            }
+            return best;
+        }
+
+        internal bool TryGetCue(out string action, out float seconds)
+        {
+            action = "";
+            seconds = 0;
+            if (State != RunState.Playing) return false;
+            int bend = Bends + (bendArmed ? 1 : 0);
+            int cross = NextCrossing;
+            int tap = NextOptional;
+            float turnTime = bend < Route.bendTimes.Length ? Route.bendTimes[bend] : float.PositiveInfinity;
+            float weaveTime = cross >= 0 ? Route.weaveTimes[cross] : float.PositiveInfinity;
+            float tapTime = tap >= 0 ? Route.data.optionalEvents[tap].time : float.PositiveInfinity;
+            float next = Mathf.Min(turnTime, weaveTime);
+            // Never let a late bonus mask a required action that can already be played.
+            if (tapTime < next && !InWindow(RunTime, next)) next = tapTime;
+            if (next > RunTime + 2.5f || RunTime > next + HitWindow) return false;
+            seconds = next - RunTime;
+            if (next == turnTime) action = "续弯";
+            else if (next == tapTime) action = "轻点";
+            else action = Route.data.crossings[cross].side > 0 ? "上穿" : "下穿";
+            return true;
+        }
         bool[] passed, optional;
         bool bendArmed;
         int weaveArmed=-1;
         double dspOrigin;
+        double? pausedDspTime;
         AudioSource music, effects;
         Camera cam;
         Transform player, tail, hitRing, bendRing;
@@ -58,7 +112,7 @@ namespace JinlingKnot
         RopeMesh rope;
         ThreadHeadVFX headVfx;
         Vector3 heading, focus, revealOrigin, revealFocus;
-        float hitAge=1,hitSide,headAge,pausedTime;
+        float hitAge=1,hitSide,headAge;
         string captureDirectory;
         bool capture, capturedMid,capturedEnd,checkingUI,capturedVfx,capturedWeave;
         readonly Dictionary<float, AudioClip> tones = new Dictionary<float, AudioClip>();
@@ -124,7 +178,7 @@ namespace JinlingKnot
             BuildRouteMarkers();
             city.gameObject.AddComponent<RiverContactEffects>();
             headVfx=new GameObject("Thread head effects").AddComponent<ThreadHeadVFX>();headVfx.Initialize(this,player,cam);
-            music=gameObject.AddComponent<AudioSource>();music.clip=Resources.Load<AudioClip>(KnotLevels.MusicName(1));music.volume=.7f;music.playOnAwake=false;
+            music=gameObject.AddComponent<AudioSource>();music.clip=Resources.Load<AudioClip>(KnotLevels.MusicName(1));music.playOnAwake=false;
             effects=gameObject.AddComponent<AudioSource>();effects.playOnAwake=false;effects.volume=.22f;
         }
         public int Level { get; private set; } = 1;
@@ -134,7 +188,7 @@ namespace JinlingKnot
             optionalRings=new Transform[optional.Length];
             if (!optionalMarkerMaterial) optionalMarkerMaterial=Flat(jade,.5f);
             var optionalMat=optionalMarkerMaterial;
-            for(int i=0;i<optional.Length;i++){optionalRings[i]=Ring("Optional touch "+i,.3f,optionalMat);optionalRings[i].position=Route.Position(Route.data.optionalEvents[i].distance)+Vector3.up*.21f;}
+            for(int i=0;i<optional.Length;i++){optionalRings[i]=Ring("Optional touch "+i,.3f,optionalMat);optionalRings[i].position=Route.Display(Route.data.optionalEvents[i].distance)+Vector3.up*.21f;}
             if (guides == null)
             {
                 guideMaterial = Flat(new Color(1f,.90f,.61f),.3f);
@@ -169,8 +223,8 @@ namespace JinlingKnot
                 if (i >= firstGuide && i < endGuide) continue;
                 float d = i * GuideStep;
                 var line = guides[i % guides.Length];
-                line.SetPosition(0, Route.Position(d) + Vector3.up * .15f);
-                line.SetPosition(1, Route.Position(Mathf.Min(d + GuideStep/2, Route.data.wrapStart)) + Vector3.up * .15f);
+                line.SetPosition(0, Route.Display(d) + Vector3.up * .15f);
+                line.SetPosition(1, Route.Display(Mathf.Min(d + GuideStep/2, Route.data.wrapStart)) + Vector3.up * .15f);
                 line.gameObject.SetActive(true);
             }
             firstGuide = start;
@@ -193,26 +247,56 @@ namespace JinlingKnot
             BuildRouteMarkers();
             PrepareTones();
             music.clip = song;
-            music.loop = level == 2;
             ResetGame();
         }
         public void ResetGame()
         {
             if(headVfx)headVfx.Clear();
             music.Stop();effects.Stop();Array.Clear(passed,0,passed.Length);Array.Clear(optional,0,optional.Length);
+            pausedDspTime = null;
+            music.volume = MusicVolume;
+            music.loop = Level == 2;
             Progress=RunTime=Presentation=0;Bends=CrossingsPassed=OptionalHits=Score=0;weaveArmed=-1;bendArmed=false;headAge=0;hitAge=1;
             State=RunState.Ready;Status="一线九穿 · 秦淮入画";Feedback="";
             city.Darkness(0);city.Reveal(0);rope.UpdateRope(0,-1);ropeMaterial.SetFloat("_Clock",0);
-            player.position=Route.Position(0)+Vector3.up*.14f;player.rotation=Quaternion.LookRotation(Route.Tangent(0));player.localScale=Vector3.one*.001f;
+            player.position=Route.Display(0)+Vector3.up*.14f;player.rotation=Quaternion.LookRotation(Route.Tangent(0));player.localScale=Vector3.one*.001f;
             tail.position=player.position;tail.gameObject.SetActive(false);heading=Route.Tangent(0);focus=player.position+heading*3.3f;
             cam.fieldOfView=48;cam.backgroundColor=Horizon;Follow(0,true);UpdateMarkers();
         }
         bool transitionLocked;
         public void SetTransitionLock(bool locked)
         {
-            transitionLocked=locked;
-            if(locked){if(State==RunState.Playing)music.Pause();}
-            else if(State==RunState.Playing){dspOrigin=AudioSettings.dspTime-RunTime;music.time=music.loop?RunTime%music.clip.length:Mathf.Min(RunTime,music.clip.length-.01f);music.Play();}
+            if (locked == transitionLocked) return;
+            transitionLocked = locked;
+            if (State != RunState.Playing) return;
+            if (locked) PauseAudio();
+            else ResumeAudio();
+        }
+        void PauseAudio()
+        {
+            double now = AudioSettings.dspTime;
+            // A scheduled direct start can still be in its silent lead-in.
+            if (now < dspOrigin) { music.Stop(); return; }
+            pausedDspTime = now;
+            music.Pause();
+            effects.Pause();
+        }
+        void ResumeAudio()
+        {
+            if (Demo) UsedAutoPlay = true;
+            if (pausedDspTime.HasValue)
+            {
+                // Shift the beat clock by exactly the paused DSP interval. Seeking
+                // to the previous rendered frame loses time on repeated pauses.
+                dspOrigin += AudioSettings.dspTime - pausedDspTime.Value;
+                pausedDspTime = null;
+                music.UnPause();
+                effects.UnPause();
+                return;
+            }
+            // A countdown holds a new run at zero and has no paused voice yet.
+            dspOrigin = AudioSettings.dspTime;
+            music.Play();
         }
         public void StartGame(bool demo)
         {
@@ -222,26 +306,38 @@ namespace JinlingKnot
         public void ToggleSound(){Sounds=!Sounds;music.mute=effects.mute=!Sounds;}
         public void Pause()
         {
-            if(State==RunState.Playing){pausedTime=RunTime;State=RunState.Paused;music.Pause();}
-            else if(State==RunState.Paused){dspOrigin=AudioSettings.dspTime-pausedTime;if(!transitionLocked)music.UnPause();State=RunState.Playing;}
+            if (State == RunState.Playing)
+            {
+                if (!transitionLocked) PauseAudio();
+                State = RunState.Paused;
+            }
+            else if (State == RunState.Paused)
+            {
+                State = RunState.Playing;
+                if (!transitionLocked) ResumeAudio();
+            }
         }
         public void Tap(float at)
         {
             if(State!=RunState.Playing)return;
-            if(Bends<Route.bendTimes.Length&&Mathf.Abs(at-Route.bendTimes[Bends])<=.3f)
+            if(Bends<Route.bendTimes.Length && InWindow(at,Route.bendTimes[Bends]))
             {
                 if(!bendArmed){bendArmed=true;Hit(Route.data.turns[Bends],Mathf.Abs(at-Route.bendTimes[Bends]),0,false,Route.bendTimes[Bends]);}return;
             }
-            int best=-1;float err=.30001f;
-            for(int i=0;i<optional.Length;i++){float e=Mathf.Abs(at-Route.data.optionalEvents[i].time);if(!optional[i]&&e<err){err=e;best=i;}}
-            if(best>=0){optional[best]=true;OptionalHits++;var e=Route.data.optionalEvents[best];Hit(e.distance,err,0,true,e.time);}
+            int best = FindOptional(at);
+            if (best < 0) return;
+            var e = Route.data.optionalEvents[best];
+            if (!InWindow(at, e.time)) return;
+            optional[best] = true;
+            OptionalHits++;
+            Hit(e.distance, Mathf.Abs(at - e.time), 0, true, e.time);
         }
         public void Weave(float side,float at)
         {
             if(State!=RunState.Playing)return;
-            int i=NextCrossing;if(i<0||Mathf.Abs(at-Route.weaveTimes[i])>.3f)return;
+            int i=NextCrossing;if(i<0 || weaveArmed>=0 || !InWindow(at,Route.weaveTimes[i]))return;
             if(side!=Route.data.crossings[i].side){Fail(side>0?"此处需要下穿 ↓":"此处需要上穿 ↑");return;}
-            if(weaveArmed==i)return;weaveArmed=i;Hit(Route.data.crossings[i].distance,Mathf.Abs(at-Route.weaveTimes[i]),side,false,Route.weaveTimes[i]);
+            weaveArmed=i;Hit(Route.data.crossings[i].distance,Mathf.Abs(at-Route.weaveTimes[i]),side,false,Route.weaveTimes[i]);
         }
         public void StepTo(float time)
         {
@@ -254,32 +350,66 @@ namespace JinlingKnot
                 {
                     if(Bends<Route.bendTimes.Length&&RunTime>=Route.bendTimes[Bends])Tap(Route.bendTimes[Bends]);
                     int w=NextCrossing;if(w>=0&&RunTime>=Route.weaveTimes[w])Weave(Route.data.crossings[w].side,Route.weaveTimes[w]);
-                    for(int j=0;j<optional.Length;j++)if(!optional[j]&&RunTime>=Route.data.optionalEvents[j].time){optional[j]=true;OptionalHits++;var e=Route.data.optionalEvents[j];Hit(e.distance,0,0,true,e.time);}
+                    for(int j=0;j<optional.Length;j++)
+                    {
+                        var e=Route.data.optionalEvents[j];
+                        if(optional[j] || RunTime < e.time || RunTime > e.time + HitWindow) continue;
+                        optional[j]=true;OptionalHits++;Hit(e.distance,0,0,true,e.time);
+                    }
                 }
                 if(Bends<Route.data.turns.Length&&Progress>=Route.data.turns[Bends])
                 {
                     if(bendArmed){Bends++;bendArmed=false;}
-                    else if(RunTime>Route.bendTimes[Bends]+.3f)Fail("错过节拍 · 拨弦重音时点击续弯");
+                    else if(RunTime>Route.bendTimes[Bends]+HitWindow)Fail("错过节拍 · 拨弦重音时点击续弯");
                 }
                 for(int i=0;i<passed.Length;i++)if(!passed[i]&&Progress>=Route.data.crossings[i].distance)
                 {
                     if(Route.data.crossings[i].automatic||weaveArmed==i){passed[i]=true;CrossingsPassed++;if(weaveArmed==i)weaveArmed=-1;}
-                    else if(RunTime>Route.weaveTimes[i]+.3f)Fail(Route.data.crossings[i].side>0?"错过上穿 ↑":"错过下穿 ↓");
+                    else if(RunTime>Route.weaveTimes[i]+HitWindow)Fail(Route.data.crossings[i].side>0?"错过上穿 ↑":"错过下穿 ↓");
                 }
                 if(State==RunState.Playing&&Progress>=Route.Total-.0001f)Finish();
             }
         }
         void Fail(string reason){State=RunState.Failed;Status=reason;music.Stop();}
-        void Finish(){State=RunState.Revealing;Presentation=0;revealOrigin=cam.transform.position;revealFocus=focus;Status="一线成结 · 回环收拢";}
+        float revealHeight;
+        void Finish()
+        {
+            State = RunState.Revealing;
+            Presentation = 0;
+            revealOrigin = cam.transform.position;
+            revealFocus = focus;
+            Status = "一线成结 · 回环收拢";
+            revealHeight = 30;
+            if (!Route.HasPullDelays) return;
+            // Hold one frame for both poses, including the two extending tails.
+            // At 43 degrees vertical FOV reserve a margin for the head and the oblique view.
+            float halfSpan = 0;
+            foreach (var pose in new[] { Route.data.points, Route.data.tightened })
+            foreach (var p in pose)
+                halfSpan = Mathf.Max(halfSpan, Mathf.Max(Mathf.Abs(p.x), Mathf.Abs(p.z) / cam.aspect));
+            revealHeight = halfSpan * 2.95f;
+        }
         public void Present(float dt)
         {
             Presentation+=dt;
+            // Level 2 reuses a shorter looping score. Let the other tracks play
+            // their authored endings without changing their volume.
+            if (music.loop && Presentation >= Route.data.pullDuration)
+            {
+                float elapsed = Presentation - Route.data.pullDuration;
+                music.volume = Mathf.SmoothStep(MusicVolume, 0, Mathf.Clamp01(elapsed / ResultsDelay));
+                if (elapsed >= ResultsDelay)
+                {
+                    music.loop = false;
+                    music.Stop();
+                }
+            }
             if (State == RunState.Complete) return;
             float amount=Mathf.Clamp01(Presentation/Route.data.pullDuration);
             rope.UpdateRope(Route.Total,amount);
-            player.position=Route.Pull(Route.Total,amount)+Vector3.up*.14f;player.rotation=Quaternion.LookRotation(Route.Tangent(Route.Total,amount));player.localScale=Vector3.one*.46f;
-            tail.gameObject.SetActive(true);tail.position=Route.Pull(0,amount)+Vector3.up*.14f;tail.localScale=Vector3.one*.33f;
-            float t=Mathf.SmoothStep(0,1,Mathf.Clamp01(Presentation/4.8f));
+            player.position=Route.Display(Route.Total,amount)+Vector3.up*.14f;player.rotation=Quaternion.LookRotation(Route.Tangent(Route.Total,amount));player.localScale=Vector3.one*.46f;
+            tail.gameObject.SetActive(true);tail.position=Route.Display(0,amount)+Vector3.up*.14f;tail.localScale=Vector3.one*.33f;
+            float t=Mathf.SmoothStep(0,1,Mathf.Clamp01(Presentation / (Route.HasPullDelays ? 1.6f : 4.8f)));
             if (Level <= 2)
             {
                 cam.transform.position=Vector3.Lerp(revealOrigin,new Vector3(0,62,-8),t);
@@ -294,7 +424,7 @@ namespace JinlingKnot
                 float radius = Mathf.Lerp(Mathf.Sqrt(offset.x*offset.x + offset.z*offset.z), 3, t);
                 Vector3 centre = Vector3.Lerp(revealFocus, Vector3.up, t);
                 cam.transform.position = centre + new Vector3(radius*Mathf.Cos(yaw),
-                    Mathf.Lerp(offset.y, 30, t), radius*Mathf.Sin(yaw));
+                    Mathf.Lerp(offset.y, revealHeight, t), radius*Mathf.Sin(yaw));
                 cam.transform.LookAt(centre);
             }
             cam.fieldOfView=Mathf.Lerp(48,43,t);
@@ -310,7 +440,7 @@ namespace JinlingKnot
             float dt=Time.deltaTime;
             if(!capture)
             {
-                if(Input.GetKeyDown(KeyCode.R)){GetComponent<KnotUI>().Transition(()=>StartGame(false));return;}
+                if(State!=RunState.Ready && Input.GetKeyDown(KeyCode.R)){GetComponent<KnotUI>().Transition(()=>StartGame(false));return;}
                 if(Input.GetKeyDown(KeyCode.D)){ToggleAutoPlay();return;}
                 if(Input.GetKeyDown(KeyCode.Escape)){GetComponent<KnotUI>().Escape();return;}
                 if(State==RunState.Playing&&!Demo)
@@ -326,7 +456,7 @@ namespace JinlingKnot
             {
                 StepTo(Mathf.Max(0,(float)(AudioSettings.dspTime-dspOrigin)));
                 rope.UpdateRope(Progress,-1);ropeMaterial.SetFloat("_Clock",RunTime);
-                player.position=Route.Position(Progress)+Vector3.up*.14f;player.rotation=Quaternion.LookRotation(Route.Tangent(Progress));
+                player.position=Route.Display(Progress)+Vector3.up*.14f;player.rotation=Quaternion.LookRotation(Route.Tangent(Progress));
                 float cap=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.5f,.9f,Progress));tail.gameObject.SetActive(cap>0);tail.localScale=Vector3.one*.33f*cap;
                 if(Progress<Route.data.wrapStart)Follow(dt);
             }
@@ -358,13 +488,13 @@ namespace JinlingKnot
             bool play=State==RunState.Playing||State==RunState.Ready;
             UpdateGuides(play && (Bends < Route.data.turns.Length || NextCrossing >= 0));
             for(int i=0;i<optional.Length;i++){float until=Route.data.optionalEvents[i].time-RunTime;optionalRings[i].gameObject.SetActive(play&&!optional[i]&&until>=-.3f&&until<2);optionalRings[i].localScale=Vector3.one*Mathf.Lerp(1.25f,.75f,Mathf.Clamp01(1-until/.8f));}
-            bool bend=play&&Bends<Route.data.turns.Length&&Route.data.turns[Bends]-Progress<14;
+            bool bend=play&&!bendArmed&&Bends<Route.data.turns.Length&&Route.data.turns[Bends]-Progress<14;
             bendRing.gameObject.SetActive(bend);
-            if(bend){bendRing.position=Route.Position(Route.data.turns[Bends])+Vector3.up*.2f;bendRing.localScale=Vector3.one*Mathf.Lerp(1.45f,.85f,Mathf.Clamp01(1-(Route.bendTimes[Bends]-RunTime)/.75f));}
+            if(bend){bendRing.position=Route.Display(Route.data.turns[Bends])+Vector3.up*.2f;bendRing.localScale=Vector3.one*Mathf.Lerp(1.45f,.85f,Mathf.Clamp01(1-(Route.bendTimes[Bends]-RunTime)/.75f));}
         }
         void Hit(float distance,float error,float side,bool optionalHit,float noteTime)
         {
-            hitAge=0;hitSide=side;hitRing.position=Route.Position(distance)+Vector3.up*.2f;
+            hitAge=0;hitSide=side;hitRing.position=Route.Display(distance)+Vector3.up*.2f;
             if(headVfx)headVfx.Pulse(hitRing.position,side,optionalHit);
             Feedback=optionalHit?"轻点 · 合鸣":side>0?"上穿 · 合拍":side<0?"下穿 · 合拍":"续弯 · 合拍";
             Score+=error<.12f?100:60;
@@ -397,7 +527,8 @@ namespace JinlingKnot
         {
             yield return new WaitForSeconds(.6f);yield return new WaitForEndOfFrame();ScreenCapture.CaptureScreenshot(Path.Combine(captureDirectory,"Finale.png"));
             File.WriteAllText(Path.Combine(captureDirectory,"runtime.json"),"{\"state\":\""+State+"\",\"bends\":"+Bends+",\"crossings\":"+CrossingsPassed+",\"optional\":"+OptionalHits+",\"score\":"+Score+",\"graphics\":\""+SystemInfo.graphicsDeviceName+"\"}");
-            yield return new WaitForSeconds(3);yield return new WaitForEndOfFrame();ScreenCapture.CaptureScreenshot(Path.Combine(captureDirectory,"Completed.png"));
+            while (!ResultsReady) yield return null;
+            yield return new WaitForSeconds(.4f);yield return new WaitForEndOfFrame();ScreenCapture.CaptureScreenshot(Path.Combine(captureDirectory,"Completed.png"));
             yield return new WaitForSeconds(1);Application.Quit();
         }
     }

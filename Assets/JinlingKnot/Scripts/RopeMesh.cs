@@ -99,7 +99,9 @@ namespace JinlingKnot
                 float d=Mathf.Min(ds[i],progress);
                 Vector3 tangent=route.Tangent(d,pullAmount);
                 Vector3 side=Vector3.Cross(Vector3.up,tangent).normalized;
-                Vector3 up=Vector3.Cross(tangent,side).normalized;
+                // A thin section retains the over/under depth gap. A round section
+                // at this scale would intersect the other strand at every crossing.
+                Vector3 up = Vector3.up * KnotRoute.Relief;
                 for(int s=0;s<=Sides;s++)
                 {
                     int j=i*(Sides+1)+s;
@@ -132,7 +134,11 @@ namespace JinlingKnot
                 for(int i=0;i<=end;i++)
                 {
                     float d=Mathf.Min(ds[i],p);var center=route.Display(d,pull[test])+Vector3.up*.14f;
-                    var tangent=route.Tangent(d,pull[test]);var side=Vector3.Cross(Vector3.up,tangent).normalized;var up=Vector3.Cross(tangent,side).normalized;
+                    var tangent=route.Tangent(d,pull[test]);var side=Vector3.Cross(Vector3.up,tangent).normalized;var up=Vector3.up*KnotRoute.Relief;
+                    var source = pull[test] < 0 ? route.Position(d) : route.Pull(d, pull[test]);
+                    if (center.x != source.x || center.z != source.z ||
+                        Mathf.Abs(center.y - 1.04f) > .05f * Mathf.Abs(source.y - .90f) + .0001f)
+                        throw new System.InvalidOperationException("Keep the original XZ route and compress the displayed crossing relief to 5% or less.");
                     for(int j=0;j<=Sides;j++)
                     {
                         var normal=side*cos[j]+up*sin[j];var expected=center+normal*(.16f+Mathf.Sin(d*19+(float)j/Sides*18.84956f)*.003f);

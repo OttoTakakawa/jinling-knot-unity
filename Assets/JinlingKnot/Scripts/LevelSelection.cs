@@ -1,182 +1,193 @@
 using UnityEngine;
 using UnityEngine.UI;
+using static JinlingKnot.QinhuaiLayout;
+using Glyph = JinlingKnot.QinhuaiSymbol.Symbol;
 
 namespace JinlingKnot
 {
     public sealed class LevelSelection : MonoBehaviour
     {
-        public Button enter, demo, back;
-        static readonly Color Paper = new Color32(255, 250, 225, 255);
-        static readonly Color Gold = new Color32(255, 224, 159, 255);
-        static readonly Color Mist = new Color32(195, 222, 235, 255);
-        static readonly Color Hairline = new Color32(203, 239, 241, 46);
-        readonly Text[] records = new Text[KnotLevels.Count];
+        // Leave the boat clear of the widest silhouette at the waterline.
+        const float CentreX = 835;
+        static readonly Color Ochre = new Color32(158, 84, 25, 255);
+        static readonly Color Muted = new Color32(73, 107, 115, 255);
+        static readonly Color Rule = new Color32(18, 62, 84, 56);
+
+        sealed class Entry
+        {
+            public Button button;
+            public Text number, title;
+            public KnotSilhouette knot;
+            public string details;
+        }
+
+        readonly Entry[] entries = new Entry[KnotLevels.Count];
+        internal Button Slot(int level) => entries[level - 1].button;
+        internal Button Begin { get; private set; }
+        internal int Selected { get; private set; }
+        internal int ProjectedCrossings => entries[Selected - 1].knot.ProjectedCrossings;
+        internal Button demo, back;
         KnotGame game;
         KnotUI ui;
-        RectTransform layout;
-        Font font;
-        Texture2D wash;
-        Text mode, hint;
+        RectTransform layout, marker;
+        Text chapter, details, record, beginLabel;
+        QinhuaiSymbol toggle;
         bool auto;
 
-        static RectTransform Place(Transform parent, string name, float x, float y, float w, float h)
-        {
-            var rect = new GameObject(name, typeof(RectTransform)).GetComponent<RectTransform>();
-            rect.SetParent(parent, false);
-            rect.anchorMin = rect.anchorMax = new Vector2(0, 1);
-            rect.pivot = new Vector2(.5f, .5f);
-            rect.anchoredPosition = new Vector2(x + w / 2, -y - h / 2);
-            rect.sizeDelta = new Vector2(w, h);
-            return rect;
-        }
-
-        Text Label(Transform parent, string value, int size, float x, float y, float w, float h, Color colour)
-        {
-            var text = Place(parent, value, x, y, w, h).gameObject.AddComponent<Text>();
-            text.font = font;
-            text.text = value;
-            text.fontSize = size;
-            text.color = colour;
-            text.alignment = TextAnchor.MiddleCenter;
-            text.raycastTarget = false;
-            return text;
-        }
-
-        void Rule(float x, float y, float w, float h)
-        {
-            var line = Place(layout, "Divider", x, y, w, h).gameObject.AddComponent<Image>();
-            line.color = Hairline;
-            line.raycastTarget = false;
-        }
-
-        static Button Action(RectTransform area, Graphic target, UnityEngine.Events.UnityAction callback)
-        {
-            var hit = area.gameObject.AddComponent<Image>();
-            hit.color = Color.clear;
-            var button = area.gameObject.AddComponent<Button>();
-            button.targetGraphic = target;
-            button.onClick.AddListener(callback);
-            area.gameObject.AddComponent<ButtonMotion>();
-            return button;
-        }
-
-        void CreateBackground()
-        {
-            // A small, one-off wash fills the canvas even outside the 16:9 layout.
-            var bg = Place(transform, "Qinhuai water", 0, 0, 0, 0);
-            bg.anchorMin = Vector2.zero;
-            bg.anchorMax = Vector2.one;
-            bg.offsetMin = bg.offsetMax = Vector2.zero;
-            var image = bg.gameObject.AddComponent<RawImage>();
-            image.raycastTarget = false;
-            const int w = 128, h = 72;
-            wash = new Texture2D(w, h, TextureFormat.RGBA32, false)
-            {
-                name = "Qinhuai wash", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear
-            };
-            var pixels = new Color32[w * h];
-            Color deep = new Color32(23, 55, 90, 255), lake = new Color32(30, 101, 129, 255);
-            Color light = new Color32(72, 153, 157, 255);
-            for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-            {
-                float v = y / (h - 1f), u = x / (w - 1f) - .56f;
-                pixels[y * w + x] = Color.Lerp(Color.Lerp(deep, lake, v), light, v * v * (1 - 3 * u * u));
-            }
-            wash.SetPixels32(pixels);
-            wash.Apply(false, true);
-            image.texture = wash;
-        }
-
-        public void Initialize(GameObject menu, GameObject hud, KnotUI owner, KnotGame current)
+        internal void Initialize(KnotUI owner, KnotGame current)
         {
             game = current;
             ui = owner;
-            font = menu.GetComponentInChildren<Text>(true).font;
-            var canvas = gameObject.AddComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvas.sortingOrder = 25;
-            var scaler = gameObject.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1672, 941);
-            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
-            gameObject.AddComponent<GraphicRaycaster>();
+            GetComponent<Canvas>().sortingOrder = 25;
             CreateBackground();
-            layout = Place(transform, "Level layout", 0, 0, 1672, 941);
-            layout.anchorMin = layout.anchorMax = new Vector2(.5f, .5f);
-            layout.anchoredPosition = Vector2.zero;
+            layout = Place(transform, "Knot book", 0, 0, 1600, 900);
+            Anchor(layout, Middle, 0, 0);
 
-            Label(layout, "选择绳结", 44, 536, 35, 600, 74, Paper);
-            var previous = Place(layout, "Back", 54, 36, 162, 68);
-            back = Action(previous, Label(previous, "←  返回", 25, 0, 0, 162, 68, Paper),
-                () => ui.Transition(() => ui.ShowLevels(false), false));
-            var toggle = Place(layout, "Toggle auto play", 1350, 36, 268, 68);
-            mode = Label(toggle, "自动演示", 24, 0, 0, 268, 68, Gold);
-            demo = Action(toggle, mode, () =>
+            back = Action(layout, "Back", 38, 23, 146, 68);
+            Symbol(back.transform, Glyph.Back, Ink, 15, 15, 41, 38);
+            Label(back.transform, "Back label", "返回", 22, Ink, 62, 5, 69, 56);
+            back.onClick.AddListener(() => ui.Transition(() => ui.ShowLevels(false), false));
+            Label(layout, "Index heading", "绳 结 谱", 44, Ink, 54, 102, 240, 76, true)
+                .alignment = TextAnchor.MiddleLeft;
+            Solid(layout, "Top rule", Rule, 56, 197, 257, 1.5f);
+
+            float pitch = 572f / entries.Length;
+            for (int i = 0; i < entries.Length; i++) AddEntry(i + 1, 210 + pitch * i, pitch - 2);
+            marker = Place(layout, "Selected", 0, 0, 323, 40);
+            Solid(marker, "Lead", Ochre, 0, 19, 38, 2);
+            Symbol(marker, Glyph.Dot, Ochre, 34, 16, 8, 8);
+            Symbol(marker, Glyph.Next, Ochre, 273, 1, 40, 38);
+
+            Solid(layout, "Bottom rule", Rule, 56, 797, 257, 1.5f);
+            demo = Action(layout, "Auto play", 43, 808, 285, 72);
+            Label(demo.transform, "Mode", "自动演示", 22, Ink, 15, 7, 156, 56)
+                .alignment = TextAnchor.MiddleLeft;
+            toggle = Symbol(demo.transform, Glyph.SwitchOff, Ink, 213, 22, 54, 30);
+            demo.onClick.AddListener(() =>
             {
                 if (ui.IsTransitioning) return;
                 game.ToggleAutoPlay();
                 RefreshMode();
             });
 
-            Rule(98, 137, 1476, 1);
-            Rule(98, 485, 1476, 1);
-            Rule(98, 833, 1476, 1);
-            for (int column = 1; column < 4; column++) Rule(98 + column * 369, 166, 1, 638);
-            for (int level = 1; level <= KnotLevels.Count; level++) AddLevel(level);
-            hint = Label(layout, "Mode hint", 21, 90, 854, 1492, 50, Mist);
-            RefreshRecord();
+            chapter = Label(layout, "Chapter", "", 68, Ink, CentreX - 320, 68, 640, 104, true);
+            details = Label(layout, "Rhythm", "", 22, Ink, CentreX - 320, 175, 640, 52);
+            record = Label(layout, "Record", "", 21, Paper, CentreX - 320, 697, 640, 50);
+            Begin = Action(layout, "Begin", CentreX - 154, 754, 308, 104);
+            beginLabel = Label(Begin.transform, "Begin label", "", 38, Paper, 22, 3, 180, 78, true);
+            Symbol(Begin.transform, Glyph.Next, Gold, 222, 14, 68, 58);
+            Solid(Begin.transform, "Underline", new Color32(255, 246, 212, 154), 28, 86, 253, 1.5f);
+            Begin.onClick.AddListener(StartSelected);
         }
 
-        void AddLevel(int level)
+        void CreateBackground()
         {
-            int index = level - 1;
-            var tile = Place(layout, "Knot slot " + level, 109 + index % 4 * 369, 147 + index / 4 * 348, 347, 328);
-            var route = new KnotRoute(KnotLevels.RouteName(level), true);
-            var shape = Place(tile, "Actual knot silhouette", 65, 0, 217, 207).gameObject.AddComponent<KnotSilhouette>();
-            shape.raycastTarget = false;
-            shape.SetRoute(route);
-            var title = Label(tile, $"{level:00}   {KnotLevels.Title(level)}", 29, 0, 207, 347, 48, Paper);
-            var data = route.data;
-            Label(tile, $"{Mathf.RoundToInt(data.endTime)} 秒   ·   {data.turns.Length} 弯   {data.crossings.Length} 穿",
-                20, 0, 256, 347, 30, Mist);
-            records[index] = Label(tile, "Best score", 19, 0, 288, 347, 30, Gold);
-            var button = Action(tile, title, () => ui.Transition(() =>
+            var view = Place(transform, "River frame", 0, 0, 0, 0);
+            Fill(view);
+            view.anchoredPosition = new Vector2(152, 0);
+            var river = Place(view, "Riverbank", 0, 0, 1600, 900);
+            Anchor(river, Middle, 0, 0);
+            var image = river.gameObject.AddComponent<RawImage>();
+            image.texture = Resources.Load<Texture2D>("QinhuaiRiver");
+            image.raycastTarget = false;
+            var fit = river.gameObject.AddComponent<AspectRatioFitter>();
+            fit.aspectRatio = 16f / 9f;
+            fit.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+
+            // Anchor to the same 1600-wide composition on narrow and ultrawide screens.
+            var water = Wash(transform, QinhuaiWash.Style.Water, new Color(1,1,1,.83f), 0,0,0,0).rectTransform;
+            water.anchorMin = Vector2.zero;
+            water.anchorMax = new Vector2(1,.38f);
+            water.offsetMin = water.offsetMax = Vector2.zero;
+            Color sheet = new Color32(249, 244, 222, 255);
+            var margin = Solid(transform, "Paper margin", sheet, 0,0,0,0).rectTransform;
+            margin.anchorMin = Vector2.zero;
+            margin.anchorMax = new Vector2(.5f,1);
+            margin.offsetMin = Vector2.zero;
+            margin.offsetMax = new Vector2(-480,0);
+            var veil = Wash(transform, QinhuaiWash.Style.RightRule, sheet, 0,0,0,0).rectTransform;
+            veil.anchorMin = new Vector2(.5f,0);
+            veil.anchorMax = new Vector2(.5f,1);
+            veil.offsetMin = new Vector2(-480,0);
+            veil.offsetMax = new Vector2(-142,0);
+        }
+
+        void AddEntry(int level, float y, float height)
+        {
+            var entry = entries[level - 1] = new Entry();
+            entry.button = Action(layout, "Knot slot " + level, 40, y, 290, height);
+            entry.number = Label(entry.button.transform, "Number", level.ToString("00"),
+                21, Muted, 12, 0, 43, height, true);
+            entry.title = Label(entry.button.transform, "Knot", SpacedTitle(level),
+                26, Ink, 76, 0, 185, height, true);
+            entry.title.alignment = TextAnchor.MiddleLeft;
+            entry.button.onClick.AddListener(() => { if (!ui.IsTransitioning) Select(level); });
+        }
+
+        static string SpacedTitle(int level) => string.Join(" ", KnotLevels.Title(level).ToCharArray());
+
+        void Select(int level)
+        {
+            if (Selected != level && Selected != 0)
+            {
+                var last = entries[Selected - 1];
+                last.number.color = Muted;
+                last.title.color = Ink;
+                last.knot.gameObject.SetActive(false);
+            }
+            Selected = level;
+            var entry = entries[level - 1];
+            if (!entry.knot)
+            {
+                // Bake only visited shapes. Do not keep the route or the pull cache alive.
+                var route = new KnotRoute(KnotLevels.RouteName(level), true);
+                var data = route.data;
+                entry.details = $"{Mathf.RoundToInt(data.endTime)} 秒   ·   {data.turns.Length} 次续弯   ·   {data.crossings.Length} 次穿织";
+                entry.knot = Place(layout, "Preview " + level, CentreX - 250, 213, 500, 500)
+                    .gameObject.AddComponent<KnotSilhouette>();
+                entry.knot.raycastTarget = false;
+                entry.knot.SetRoute(route, onPaper: true);
+            }
+            entry.knot.gameObject.SetActive(true);
+            entry.number.color = entry.title.color = Ochre;
+            marker.anchoredPosition = new Vector2(marker.sizeDelta.x / 2,
+                ((RectTransform)entry.button.transform).anchoredPosition.y);
+            chapter.text = entry.title.text;
+            details.text = entry.details;
+            string key = KnotLevels.SaveKey(level);
+            record.text = PlayerPrefs.GetInt(key + "Complete", 0) == 1
+                ? $"最佳  {PlayerPrefs.GetInt(key + "Best", 0)} 分" : "";
+        }
+
+        void StartSelected()
+        {
+            if (ui.IsTransitioning || Selected == 0) return;
+            int level = Selected;
+            ui.Transition(() =>
             {
                 game.SelectLevel(level);
                 ui.ShowLevels(false);
                 game.StartGame(false);
-            }));
-            if (level == 1) enter = button;
+            });
         }
 
         void RefreshMode()
         {
             auto = game.AutoPlayEnabled;
-            mode.text = auto ? "自动演示   开" : "自动演示   关";
-            hint.text = auto ? "选择绳结即可观看演示，演示不计入最佳成绩" : "选择绳结开始织结，手动完成后记录最佳成绩";
+            toggle.Kind = auto ? Glyph.SwitchOn : Glyph.SwitchOff;
+            toggle.color = auto ? Ochre : Ink;
+            beginLabel.text = auto ? "观看演示" : "开始织结";
         }
 
-        public void RefreshRecord()
+        internal void Open()
         {
-            for (int i = 0; i < records.Length; i++)
-            {
-                string key = KnotLevels.SaveKey(i + 1);
-                records[i].text = PlayerPrefs.GetInt(key + "Complete", 0) == 1
-                    ? $"最佳  {PlayerPrefs.GetInt(key + "Best", 0)} 分" : "";
-            }
+            Select(game.Level);
             RefreshMode();
         }
 
         void Update()
         {
-            // D can toggle autoplay even when the pointer is outside the control.
             if (auto != game.AutoPlayEnabled) RefreshMode();
-        }
-
-        void OnDestroy()
-        {
-            if (wash) Destroy(wash);
         }
     }
 }

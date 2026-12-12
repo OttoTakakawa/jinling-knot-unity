@@ -11403,11 +11403,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   city: {fileID: 184698995}
-  menuPrefab: {fileID: 8389083648479794392, guid: 9918b2bfb9bd54aa49787cd9dbdb6c6c, type: 3}
-  hudPrefab: {fileID: 4306144112796753367, guid: 150227aada5ad43878b90e3c08733ba3, type: 3}
-  pausePrefab: {fileID: 3912437234548189468, guid: 6fd0e838092bb4bb188271673247f0c4, type: 3}
-  completePrefab: {fileID: 5651674938702918781, guid: 543651f4a313a4aae9c1caa9d29e938b, type: 3}
-  retryPrefab: {fileID: 4937566535965131869, guid: 41f3f4b57965d484288cd44eaa92b3c6, type: 3}
 --- !u!4 &1540435962
 Transform:
   m_ObjectHideFlags: 0

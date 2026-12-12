@@ -72,6 +72,12 @@ namespace JinlingKnot.Editor
         static void StartAtLevel7() { SetStartupLevel(7); }
         [MenuItem(MenuRoot + "第八关")]
         static void StartAtLevel8() { SetStartupLevel(8); }
+        [MenuItem(MenuRoot + "第九关")]
+        static void StartAtLevel9() { SetStartupLevel(9); }
+        [MenuItem(MenuRoot + "第十关")]
+        static void StartAtLevel10() { SetStartupLevel(10); }
+        [MenuItem(MenuRoot + "第十一关")]
+        static void StartAtLevel11() { SetStartupLevel(11); }
         static void SetStartupLevel(int level)
         {
             EditorPrefs.SetInt(PreferenceKey, level);
@@ -96,6 +102,12 @@ namespace JinlingKnot.Editor
         static bool ValidateLevel7() { return CheckMenu("第七关", 7); }
         [MenuItem(MenuRoot + "第八关", true)]
         static bool ValidateLevel8() { return CheckMenu("第八关", 8); }
+        [MenuItem(MenuRoot + "第九关", true)]
+        static bool ValidateLevel9() { return CheckMenu("第九关", 9); }
+        [MenuItem(MenuRoot + "第十关", true)]
+        static bool ValidateLevel10() { return CheckMenu("第十关", 10); }
+        [MenuItem(MenuRoot + "第十一关", true)]
+        static bool ValidateLevel11() { return CheckMenu("第十一关", 11); }
         static bool CheckMenu(string label, int level)
         {
             Menu.SetChecked(MenuRoot + label, StartupLevel == level);
