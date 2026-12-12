@@ -51,8 +51,9 @@ namespace JinlingKnot
         Camera cam;
         Transform player, tail, hitRing, bendRing;
         Transform[] optionalRings;
-        GameObject[] guides;
-        float[] guideDs;
+        const float GuideStep = .72f, GuideAhead = 23f;
+        LineRenderer[] guides;
+        int firstGuide, endGuide;
         Material ropeMaterial, optionalMarkerMaterial, guideMaterial;
         RopeMesh rope;
         ThreadHeadVFX headVfx;
@@ -60,7 +61,7 @@ namespace JinlingKnot
         float hitAge=1,hitSide,headAge,pausedTime;
         string captureDirectory;
         bool capture, capturedMid,capturedEnd,checkingUI,capturedVfx,capturedWeave;
-        Dictionary<string,AudioClip> tones=new Dictionary<string,AudioClip>();
+        readonly Dictionary<float, AudioClip> tones = new Dictionary<float, AudioClip>();
         readonly Color jade=new Color(.58f,.89f,.87f), gold=new Color(1f,.79f,.22f);
         public bool IsPanorama => State==RunState.Revealing||State==RunState.Complete;
         void Awake()
@@ -69,8 +70,7 @@ namespace JinlingKnot
             passed=new bool[Route.data.crossings.Length]; optional=new bool[Route.data.optionalEvents.Length];
             BuildWorld();
             gameObject.AddComponent<KnotUI>().Initialize(this);
-            foreach(var e in Route.data.events) MakeTone(e.time,e.action=="turn"?0:Route.data.crossings[e.index].side);
-            foreach(var e in Route.data.optionalEvents) MakeTone(e.time,0);
+            PrepareTones();
             ResetGame();
             string[] args=Environment.GetCommandLineArgs();
             for(int i=0;i<args.Length;i++)if(args[i]=="--knot-capture"&&i+1<args.Length){capture=true;captureDirectory=args[i+1];Directory.CreateDirectory(captureDirectory);}
@@ -98,7 +98,10 @@ namespace JinlingKnot
         }
         void OnDestroy()
         {
+            foreach (var clip in tones.Values) Destroy(clip);
             if (ropeMaterial) Destroy(ropeMaterial);
+            if (guideMaterial) Destroy(guideMaterial);
+            if (optionalMarkerMaterial) Destroy(optionalMarkerMaterial);
         }
         void BuildWorld()
         {
@@ -121,38 +124,75 @@ namespace JinlingKnot
             BuildRouteMarkers();
             city.gameObject.AddComponent<RiverContactEffects>();
             headVfx=new GameObject("Thread head effects").AddComponent<ThreadHeadVFX>();headVfx.Initialize(this,player,cam);
-            music=gameObject.AddComponent<AudioSource>();music.clip=Resources.Load<AudioClip>("AuthoredWeave");music.volume=.7f;music.playOnAwake=false;
+            music=gameObject.AddComponent<AudioSource>();music.clip=Resources.Load<AudioClip>(KnotLevels.MusicName(1));music.volume=.7f;music.playOnAwake=false;
             effects=gameObject.AddComponent<AudioSource>();effects.playOnAwake=false;effects.volume=.22f;
         }
         public int Level { get; private set; } = 1;
-        public string SaveKey => Level == 2 ? "Qinhuai02" : "Qinhuai01";
+        public string SaveKey => KnotLevels.SaveKey(Level);
         void BuildRouteMarkers()
         {
             optionalRings=new Transform[optional.Length];
             if (!optionalMarkerMaterial) optionalMarkerMaterial=Flat(jade,.5f);
             var optionalMat=optionalMarkerMaterial;
             for(int i=0;i<optional.Length;i++){optionalRings[i]=Ring("Optional touch "+i,.3f,optionalMat);optionalRings[i].position=Route.Position(Route.data.optionalEvents[i].distance)+Vector3.up*.21f;}
-            int count=Mathf.CeilToInt(Route.data.wrapStart/.72f);guides=new GameObject[count];guideDs=new float[count];if (!guideMaterial) guideMaterial=Flat(new Color(1f,.90f,.61f),.3f);var guideMat=guideMaterial;
-            for(int i=0;i<count;i++)
+            if (guides == null)
             {
-                float d=i*.72f;guideDs[i]=d;
-                var a=Route.Position(d)+Vector3.up*.15f;var b=Route.Position(Mathf.Min(d+.36f,Route.data.wrapStart))+Vector3.up*.15f;
-                var o=new GameObject("Dashed guide "+i);o.layer=30;o.transform.SetParent(transform,false);var lr=o.AddComponent<LineRenderer>();lr.sharedMaterial=guideMat;lr.positionCount=2;lr.SetPosition(0,a);lr.SetPosition(1,b);lr.widthMultiplier=.045f;lr.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;guides[i]=o;
+                guideMaterial = Flat(new Color(1f,.90f,.61f),.3f);
+                guides = new LineRenderer[Mathf.CeilToInt(GuideAhead / GuideStep)];
+                for (int i = 0; i < guides.Length; i++)
+                {
+                    var o = new GameObject("Dashed guide " + i);
+                    o.layer = 30;
+                    o.transform.SetParent(transform, false);
+                    var line = guides[i] = o.AddComponent<LineRenderer>();
+                    line.sharedMaterial = guideMaterial;
+                    line.positionCount = 2;
+                    line.widthMultiplier = .045f;
+                    line.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                }
             }
+            foreach (var line in guides) line.gameObject.SetActive(false);
+            firstGuide = endGuide = 0;
+        }
+
+        void UpdateGuides(bool visible)
+        {
+            // A segment retains its slot as long as it is in the look-ahead window.
+            // On a normal frame only the two ends can enter or leave the window.
+            int start = visible ? Mathf.FloorToInt((Progress + .35f) / GuideStep) + 1 : 0;
+            int end = visible ? Mathf.CeilToInt(Mathf.Min(Progress + GuideAhead, Route.data.wrapStart) / GuideStep) : 0;
+            if (start == firstGuide && end == endGuide) return;
+            for (int i = firstGuide; i < endGuide; i++)
+                if (i < start || i >= end) guides[i % guides.Length].gameObject.SetActive(false);
+            for (int i = start; i < end; i++)
+            {
+                if (i >= firstGuide && i < endGuide) continue;
+                float d = i * GuideStep;
+                var line = guides[i % guides.Length];
+                line.SetPosition(0, Route.Position(d) + Vector3.up * .15f);
+                line.SetPosition(1, Route.Position(Mathf.Min(d + GuideStep/2, Route.data.wrapStart)) + Vector3.up * .15f);
+                line.gameObject.SetActive(true);
+            }
+            firstGuide = start;
+            endGuide = end;
         }
         public void SelectLevel(int level)
         {
             if (level == Level) return;
-            if (level != 1 && level != 2) throw new ArgumentOutOfRangeException(nameof(level));
+            var next = new KnotRoute(KnotLevels.RouteName(level));
+            var song = Resources.Load<AudioClip>(KnotLevels.MusicName(level));
+            if (!song || (level != 2 && song.length < next.data.endTime))
+                throw new InvalidOperationException($"Check the length of Resources/{KnotLevels.MusicName(level)}");
+            music.Stop();
+            Route = next;
             Level = level;
-            Route = new KnotRoute(level == 2 ? "Route02" : "Route");
             foreach (var marker in optionalRings) { marker.gameObject.SetActive(false); Destroy(marker.gameObject); }
-            foreach (var guide in guides) { guide.SetActive(false); Destroy(guide); }
             rope.gameObject.SetActive(false); Destroy(rope.gameObject);
             passed = new bool[Route.data.crossings.Length]; optional = new bool[Route.data.optionalEvents.Length];
             rope = new GameObject("Permanent rope").AddComponent<RopeMesh>(); rope.transform.SetParent(transform,false); rope.Initialize(Route,ropeMaterial);
             BuildRouteMarkers();
-            foreach (var tone in tones.Values) Destroy(tone); tones.Clear();
+            PrepareTones();
+            music.clip = song;
             music.loop = level == 2;
             ResetGame();
         }
@@ -233,12 +273,31 @@ namespace JinlingKnot
         void Finish(){State=RunState.Revealing;Presentation=0;revealOrigin=cam.transform.position;revealFocus=focus;Status="一线成结 · 回环收拢";}
         public void Present(float dt)
         {
-            Presentation+=dt;float amount=Mathf.Clamp01(Presentation/Route.data.pullDuration);
+            Presentation+=dt;
+            if (State == RunState.Complete) return;
+            float amount=Mathf.Clamp01(Presentation/Route.data.pullDuration);
             rope.UpdateRope(Route.Total,amount);
             player.position=Route.Pull(Route.Total,amount)+Vector3.up*.14f;player.rotation=Quaternion.LookRotation(Route.Tangent(Route.Total,amount));player.localScale=Vector3.one*.46f;
             tail.gameObject.SetActive(true);tail.position=Route.Pull(0,amount)+Vector3.up*.14f;tail.localScale=Vector3.one*.33f;
             float t=Mathf.SmoothStep(0,1,Mathf.Clamp01(Presentation/4.8f));
-            cam.transform.position=Vector3.Lerp(revealOrigin,new Vector3(0,62,-8),t);cam.transform.LookAt(Vector3.Lerp(revealFocus,new Vector3(0,0,-2),t));cam.fieldOfView=Mathf.Lerp(48,43,t);
+            if (Level <= 2)
+            {
+                cam.transform.position=Vector3.Lerp(revealOrigin,new Vector3(0,62,-8),t);
+                cam.transform.LookAt(Vector3.Lerp(revealFocus,new Vector3(0,0,-2),t));
+            }
+            else
+            {
+                // Orbit into the selection card's Z-right / X-down view. Keep a
+                // horizontal offset throughout so the camera never rolls over.
+                Vector3 offset = revealOrigin - revealFocus;
+                float yaw = (float)Math.Atan2(offset.z, offset.x) * (1 - t);
+                float radius = Mathf.Lerp(Mathf.Sqrt(offset.x*offset.x + offset.z*offset.z), 3, t);
+                Vector3 centre = Vector3.Lerp(revealFocus, Vector3.up, t);
+                cam.transform.position = centre + new Vector3(radius*Mathf.Cos(yaw),
+                    Mathf.Lerp(offset.y, 30, t), radius*Mathf.Sin(yaw));
+                cam.transform.LookAt(centre);
+            }
+            cam.fieldOfView=Mathf.Lerp(48,43,t);
             float dark=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.5f,4.5f,Presentation));city.Darkness(dark);cam.backgroundColor=Color.Lerp(Horizon,Finale,dark);
             if(amount>=1){State=RunState.Complete;Status="绳结收紧 · 一线成结";}
         }
@@ -297,7 +356,7 @@ namespace JinlingKnot
         void UpdateMarkers()
         {
             bool play=State==RunState.Playing||State==RunState.Ready;
-            for(int i=0;i<guides.Length;i++)guides[i].SetActive(play&&Bends<Route.data.turns.Length&&guideDs[i]>Progress+.35f&&guideDs[i]<Progress+23);
+            UpdateGuides(play && (Bends < Route.data.turns.Length || NextCrossing >= 0));
             for(int i=0;i<optional.Length;i++){float until=Route.data.optionalEvents[i].time-RunTime;optionalRings[i].gameObject.SetActive(play&&!optional[i]&&until>=-.3f&&until<2);optionalRings[i].localScale=Vector3.one*Mathf.Lerp(1.25f,.75f,Mathf.Clamp01(1-until/.8f));}
             bool bend=play&&Bends<Route.data.turns.Length&&Route.data.turns[Bends]-Progress<14;
             bendRing.gameObject.SetActive(bend);
@@ -311,13 +370,21 @@ namespace JinlingKnot
             Score+=error<.12f?100:60;
             if(Application.isPlaying&&Sounds)effects.PlayOneShot(MakeTone(noteTime,side));
         }
+        void PrepareTones()
+        {
+            // The synthesizer depends only on frequency. Share pitches between
+            // charts and allocate the small set of clips outside the hit window.
+            foreach (var e in Route.data.events)
+                MakeTone(e.time, e.action == "turn" ? 0 : Route.data.crossings[e.index].side);
+            foreach (var e in Route.data.optionalEvents) MakeTone(e.time, 0);
+        }
         AudioClip MakeTone(float time,float side)
         {
-            string key=time.ToString("F3",System.Globalization.CultureInfo.InvariantCulture)+":"+side;
-            if(tones.TryGetValue(key,out var clip))return clip;
-            const int rate=44100;int n=(int)(rate*.32f);var data=new float[n];float f=Route.PitchAt(time)*(side<0?.5f:1);
+            float f=Route.PitchAt(time)*(side<0?.5f:1);
+            if(tones.TryGetValue(f,out var clip))return clip;
+            const int rate=44100;int n=(int)(rate*.32f);var data=new float[n];
             for(int i=0;i<n;i++){float t=(float)i/rate;data[i]=(Mathf.Sin(2*Mathf.PI*f*t)+.25f*Mathf.Sin(4*Mathf.PI*f*t))*Mathf.Exp(-t*17)*Mathf.Min(1,t*400)*.3f;}
-            clip=AudioClip.Create("Touch "+key,n,1,rate,false);clip.SetData(data,0);tones[key]=clip;return clip;
+            clip=AudioClip.Create("Touch "+f,n,1,rate,false);clip.SetData(data,0);tones[f]=clip;return clip;
         }
         IEnumerator Capture(string file){if(file=="HeadVFX.png")yield return new WaitForSeconds(.14f);yield return new WaitForEndOfFrame();ScreenCapture.CaptureScreenshot(Path.Combine(captureDirectory,file));}
         IEnumerator CaptureUIThenPlay()

@@ -90,7 +90,7 @@ namespace JinlingKnot
             panel.GetComponent<Image>().color=Color.black;
         }
         GameObject menu,hud,paused,completed,retry;
-        Text score,counters,runStatus,cue,feedback,controls;
+        Text score,counters,runStatus,cue,feedback,controls,nextLabel;
         RectTransform progressFill;
         GameObject cueRoot;
         MenuInteractions menuActions;
@@ -108,6 +108,34 @@ namespace JinlingKnot
             var buttons=root.GetComponentsInChildren<Button>(true);
             Bind(buttons[0],()=>Transition(()=>primary(),useBlack));Bind(buttons[1],()=>Transition(()=>{ShowLevels(false);game.ResetGame();}));
         }
+        void BindResults()
+        {
+            var buttons = completed.GetComponentsInChildren<Button>(true);
+            nextLabel = Label(completed, "Retry label");
+            var menuLabel = Label(completed, "Menu label");
+            var replay = Instantiate(buttons[1], buttons[1].transform.parent);
+            var replayLabel = Instantiate(menuLabel, menuLabel.transform.parent);
+            replay.name = "Replay level";
+            replayLabel.name = "Replay label";
+            replayLabel.text = "再织一次";
+            menuLabel.text = "返回选关";
+            void Place(Button button, Text label, float x)
+            {
+                var rect = button.GetComponent<RectTransform>();
+                rect.anchoredPosition = label.rectTransform.anchoredPosition = new Vector2(x, -785);
+                rect.sizeDelta = label.rectTransform.sizeDelta = new Vector2(250, 72);
+            }
+            Place(replay, replayLabel, 573);
+            Place(buttons[1], menuLabel, 849);
+            Bind(replay, () => Transition(() => game.StartGame(false)));
+            Bind(buttons[1], () => Transition(() => { game.ResetGame(); ShowLevels(true); }));
+            Bind(buttons[0], () => Transition(() =>
+            {
+                if (game.Level == KnotLevels.Count) { game.ResetGame(); ShowLevels(false); return; }
+                game.SelectLevel(game.Level + 1);
+                game.StartGame(false);
+            }));
+        }
         public void Initialize(KnotGame value)
         {
             game=value;CreateBlackout();
@@ -117,7 +145,7 @@ namespace JinlingKnot
             menuActions.onStart.AddListener(()=>Transition(()=>ShowLevels(true),false));
 
             menuActions.onExit.AddListener(()=>Transition(()=>Application.Quit()));
-            BindModal(paused,()=>game.Pause(),false);BindModal(completed,()=>game.StartGame(false));BindModal(retry,()=>game.StartGame(false));
+            BindModal(paused,()=>game.Pause(),false);BindResults();BindModal(retry,()=>game.StartGame(false));
             Bind(hud.GetComponentInChildren<Button>(true),()=>Transition(()=>game.Pause(),false));
             Bind(menuActions.settings,()=>Transition(()=>menuActions.settingsPanel.SetActive(true),false));
             Bind(menuActions.closeSettings,()=>Transition(()=>menuActions.settingsPanel.SetActive(false),false));
@@ -144,15 +172,15 @@ namespace JinlingKnot
             if (game.Route == null) return;
             foreach(var icon in autoIcons)icon.SetActive(game.State==RunState.Ready?game.AutoPlayEnabled:game.Demo);
             bool ready=game.State==RunState.Ready;
-            menu.SetActive(ready&&!levelOpen);levels.gameObject.SetActive(ready&&levelOpen);hud.SetActive(game.State==RunState.Playing||game.State==RunState.Revealing||game.State==RunState.Complete&&game.Presentation<11);
+            menu.SetActive(ready&&!levelOpen);levels.gameObject.SetActive(ready&&levelOpen);hud.SetActive(game.State==RunState.Playing);
             paused.SetActive(game.State==RunState.Paused);retry.SetActive(game.State==RunState.Failed);completed.SetActive(game.State==RunState.Complete&&game.Presentation>=11);
             if(!ready)menuActions.settingsPanel.SetActive(false);
             if(game.State==RunState.Playing)recorded=false;
             if(game.State==RunState.Complete&&!game.UsedAutoPlay&&!recorded){recorded=true;PlayerPrefs.SetInt(game.SaveKey+"Complete",1);PlayerPrefs.SetInt(game.SaveKey+"Best",Mathf.Max(game.Score,PlayerPrefs.GetInt(game.SaveKey+"Best",0)));PlayerPrefs.Save();}
             score.text=game.Score.ToString("00000")+" 分";
-            runStatus.text=game.IsPanorama?"一线成结 · 缓缓收拢":game.Demo?"循音观织 · 自动演示":"织结中 · 循音续弯";
+            runStatus.text=KnotLevels.Title(game.Level)+(game.Demo?" · 自动演示":" · 循音续弯");
             counters.text=$"续弯 {game.Bends:00} / {game.Route.data.turns.Length:00}     穿织 {game.CrossingsPassed:00} / {game.Route.data.crossings.Length:00}     轻点 {game.OptionalHits:00}";
-            controls.text=game.IsPanorama?"秦淮入画 · 一线盘长":game.Demo?"自动播放中    ·    点击双箭头图标接管":"左键：续弯 / 轻点    ·    右键：自动判断上下穿";
+            controls.text=game.Demo?"自动播放中    ·    点击双箭头图标接管":"左键  续弯 / 轻点    ·    右键  自动判断上下穿";
             progressFill.sizeDelta=new Vector2(864*Mathf.Clamp01(game.Progress/game.Route.Total),10);
             float nextTime=float.PositiveInfinity;string nextAction="";
             int i=game.NextCrossing;
@@ -166,7 +194,13 @@ namespace JinlingKnot
             if(approaching)cue.text=nextAction+(Mathf.Abs(remaining)<=.3f?" · 现在":" · "+Mathf.Max(0,remaining).ToString("0.0")+" 秒");
             feedback.text=game.State==RunState.Playing?game.Feedback:"";var c=feedback.color;c.a=game.FeedbackOpacity;feedback.color=c;
             if(retry.activeSelf){Label(retry,"Description").text=game.Status;SetResults(retry);}
-            if(completed.activeSelf)SetResults(completed);
+            if(completed.activeSelf)
+            {
+                nextLabel.text = game.Level < KnotLevels.Count ? "下一关  ·  " + KnotLevels.Title(game.Level+1) : "返回主菜单";
+                Label(completed,"Description").text = KnotLevels.Title(game.Level)
+                    + (game.UsedAutoPlay ? "  ·  演示不计成绩" : "  ·  一线成结");
+                SetResults(completed);
+            }
         }
         void SetResults(GameObject root)
         {

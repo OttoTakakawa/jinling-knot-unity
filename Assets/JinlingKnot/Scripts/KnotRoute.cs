@@ -8,7 +8,7 @@ namespace JinlingKnot
     [Serializable] public class ScoreNote { public float time, pitch; }
     [Serializable] public class RouteData
     {
-        public Vector3[] points;
+        public Vector3[] points, tightened;
         public float[] distances, turns, times, beatDistances, velocities, pullDistances;
         public Crossing[] crossings;
         public Beat[] events, optionalEvents;
@@ -22,15 +22,29 @@ namespace JinlingKnot
         public readonly RouteData data;
         public readonly float[] bendTimes, weaveTimes;
         readonly float[] pull;
+        readonly int firstCachedFrame;
         public float Total => data.distances[data.distances.Length - 1];
-        public KnotRoute(string resource = "Route")
+        public KnotRoute(string resource = "Route", bool previewOnly = false)
         {
-            data = JsonUtility.FromJson<RouteData>(Resources.Load<TextAsset>(resource).text);
-            if (data.pullFrames > 0) {
-            var bytes = Resources.Load<TextAsset>(resource == "Route02" ? "KnotPull02" : "KnotPull").bytes;
-            if (bytes.Length != data.pullFrames * data.pullNodes * 16) throw new InvalidOperationException("Incomplete knot pull cache");
-            pull = new float[bytes.Length / 4];
-            Buffer.BlockCopy(bytes, 0, pull, 0, bytes.Length);
+            var asset = Resources.Load<TextAsset>(resource);
+            if (asset == null) throw new InvalidOperationException($"Missing knot resource {resource}");
+            data = JsonUtility.FromJson<RouteData>(asset.text);
+            if (data.tightened != null && data.tightened.Length > 0)
+            {
+                // Both poses share an arc-length grid. Preserve the original over/under order.
+                if (data.pullFrames != 2 || data.pullNodes != data.points.Length ||
+                    data.pullNodes != data.tightened.Length || data.pullNodes != data.pullDistances.Length)
+                    throw new InvalidOperationException($"Inconsistent tightening poses in {resource}");
+            }
+            else if (data.pullFrames > 0)
+            {
+                var cache = Resources.Load<TextAsset>("KnotPull" + resource.Substring("Route".Length));
+                int stride = data.pullNodes * 4;
+                if (cache == null || cache.dataSize != data.pullFrames * stride * sizeof(float))
+                    throw new InvalidOperationException($"Incomplete knot pull cache for {resource}");
+                firstCachedFrame = previewOnly ? data.pullFrames - 1 : 0;
+                pull = new float[(data.pullFrames - firstCachedFrame) * stride];
+                cache.GetData<float>().GetSubArray(firstCachedFrame * stride, pull.Length).CopyTo(pull);
             }
             bendTimes = new float[data.turns.Length]; weaveTimes = new float[data.crossings.Length];
             foreach (var e in data.events)
@@ -49,7 +63,8 @@ namespace JinlingKnot
         }
         Vector3 PullNode(int n, int f)
         {
-            int i = (f * data.pullNodes + n) * 4;
+            if (pull == null) return f == 0 ? data.points[n] : data.tightened[n];
+            int i = (Math.Max(0, f - firstCachedFrame) * data.pullNodes + n) * 4;
             return new Vector3(pull[i], pull[i + 1], -pull[i + 2]);
         }
         // Tightening slides the first knot through its crossings. Follow the two intersecting
@@ -98,12 +113,17 @@ namespace JinlingKnot
             return false;
         }
 
+        internal float PullFrame(float amount)
+        {
+            float t = Mathf.Clamp01(amount);
+            return pull == null ? t * t * (3f - 2f * t) : t * (data.pullFrames - 1);
+        }
         public Vector3 Pull(float d, float amount)
         {
-            if (pull == null) return Position(d);
+            if (data.pullFrames == 0) return Position(d);
             int i = Index(data.pullDistances, d);
             float u = Mathf.InverseLerp(data.pullDistances[i], data.pullDistances[i + 1], d);
-            float frame = Mathf.Clamp01(amount) * (data.pullFrames - 1);
+            float frame = PullFrame(amount);
             int f = Mathf.Min((int)frame, data.pullFrames - 2);
             return Vector3.Lerp(Vector3.Lerp(PullNode(i, f), PullNode(i + 1, f), u), Vector3.Lerp(PullNode(i, f + 1), PullNode(i + 1, f + 1), u), frame - f);
         }

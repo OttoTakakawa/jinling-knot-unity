@@ -59,7 +59,7 @@ namespace JinlingKnot
         void UpdateWeave(float pullAmount)
         {
             System.Array.Clear(coverage, 0, coverage.Length);
-            float frame = Mathf.Clamp01(pullAmount) * Mathf.Max(0, route.data.pullFrames - 1);
+            float frame = route.PullFrame(pullAmount);
             int f = (int)frame;
             for (int c = 0; c < arrival.Length; c++)
             {

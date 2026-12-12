@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>秦淮六曲 · 金陵绳结</title>
+<style>
+:root {color-scheme:dark;--paper:#fff7dc;--mist:#b7dfe6;--gold:#ffdb98;--rule:#b4e6f136}
+* {box-sizing:border-box}
+body {margin:0;background:#10375e;color:var(--paper);font:16px/1.6 "Microsoft YaHei",sans-serif;
+  background-image:radial-gradient(ellipse at 28% -18%,#5aaca8 1%,#247697 37%,#194c78 61%,#123454 91%)}
+body:after {content:"";position:fixed;inset:0;pointer-events:none;opacity:.079;background-image:var(--paperGrain)}
+main {width:min(1440px,91vw);margin:auto;display:grid;grid-template-columns:1fr min(40%,460px);gap:6%;align-items:center;min-height:100vh;padding:5vh 0}
+section {height:min(89vh,960px);min-height:590px;display:grid;grid-template-rows:auto 1fr auto}
+header,footer,.row,.title {display:flex;align-items:center;gap:18px}
+header {justify-content:space-between}
+h1,h2,.title {font-family:"STSong","Songti SC","SimSun",serif;font-weight:400;margin:0;letter-spacing:.13em}
+h1 {font-size:clamp(34px,3vw,54px)}
+h2 {font-size:27px}
+small,.meta {color:var(--mist);font-size:14px;letter-spacing:.09em}
+.gold {color:var(--gold)}
+button {background:none;color:inherit;font:inherit;cursor:pointer;border:none;padding:0}
+button:focus-visible,input:focus-visible {outline:2px solid var(--gold);outline-offset:4px}
+#hero {display:block;width:100%;height:100%;position:absolute;inset:0}
+figure {position:relative;margin:0}
+#play {border-radius:100%;border:1px solid #eaf4e893;display:grid;place-items:center;width:55px;height:55px;flex:none}
+#play:hover {background:#effaf31f}
+#play svg {width:21px;height:21px;fill:currentColor}
+footer {font-variant-numeric:tabular-nums;font-size:15px;letter-spacing:.04em}
+input {margin:0;width:100%;height:34px;accent-color:var(--gold);cursor:pointer;position:absolute;inset:0;opacity:0}
+#time {position:relative;flex:1;min-width:1px}
+#time:focus-within {outline:1px solid var(--mist);outline-offset:2px}
+#ticks {display:block;width:100%;height:34px}
+nav {display:grid;grid-template-rows:auto repeat(6,1fr);height:min(86vh,860px);min-height:575px}
+nav header {border-bottom:1px solid var(--rule);padding:0 0 21px}
+.row {border-bottom:1px solid var(--rule);text-align:left;color:var(--paper);transition:background .2s;justify-content:flex-start}
+.row:hover,.row[aria-current=true] {background:#bff8fc0c}
+.row canvas {width:clamp(50px,6.9vh,77px);aspect-ratio:1}
+.row .id {margin-left:12px;color:var(--mist);font:italic 19px Georgia,serif}
+.title {font-size:24px;line-height:1.4}
+.row small {font-size:13px;letter-spacing:.03em}
+.row[aria-current=true] .title,.row[aria-current=true] .id {color:var(--gold)}
+.row[aria-current=true]:after {content:"✧";margin-left:auto;margin-right:1em;font-size:26px;color:var(--gold)}
+@media(max-width:920px){main{grid-template-columns:1fr;gap:36px;max-width:680px;padding:26px 0}section{min-height:440px;height:72svh}
+  nav{height:660px}.row{gap:14px}footer{gap:10px}header{gap:10px}small,.meta{font-size:12px}#play{width:44px;height:44px}}
+</style>
+<main>
+<section>
+<header><div><small id="details"></small><h1></h1></div><span id="cue" class="gold" aria-live="polite"></span></header>
+<figure><canvas id="hero" width="1440" height="1200" aria-label="绳路俯视图"></canvas></figure>
+<footer>
+<button id="play" aria-label="播放"><svg viewBox="0 0 24 24"><path d="M6 3L22 12 6 21Z"/></svg></button>
+<span id="clock">0:00</span>
+<div id="time"><canvas id="ticks" height="68" width="1200"></canvas>
+<input type="range" min="0" max="1" value="0" step=".01" aria-label="播放进度"></div>
+<span id="duration"></span>
+</footer>
+</section>
+<nav aria-label="选曲"><header><h2>秦淮六曲</h2><small>金陵绳结　/　关卡试听</small></header></nav>
+</main>
+<audio preload="auto"></audio>
+<script>
+'use strict';
+const pieces=/*LEVELS*/[];
+if(!pieces.length) {
+  document.querySelector('main').textContent='请在工程目录运行 python Tools/preview_levels.py，然后打开 Builds/秦淮六曲.html。';
+  throw new Error('Run Tools/preview_levels.py to embed the chart and music files');
+}
+const $=s=>document.querySelector(s), audio=$('audio'), slider=$('input'), hero=$('#hero');
+const paper=document.createElement('canvas');
+paper.width=paper.height=200;
+const ctx=paper.getContext('2d'), noise=ctx.createImageData(200,200);
+for(let i=0;i<noise.data.length;i+=4){
+  noise.data[i]=noise.data[i+1]=noise.data[i+2]=Math.random()*255;noise.data[i+3]=255;
+}
+ctx.putImageData(noise,0,0);
+document.body.style.setProperty('--paperGrain','url('+paper.toDataURL()+')');
+const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+let current, frame, started=false;
+function distance(p,time){
+  if(time>=p.endTime)return p.distances.at(-1);
+  const i=p.times.findIndex(t=>t>time)-1;
+  const span=p.times[i+1]-p.times[i], t=(time-p.times[i])/span;
+  return (1-t)**2*((1+2*t)*p.beatDistances[i]+span*t*p.velocities[i])+
+      t*t*((3-2*t)*p.beatDistances[i+1]-(1-t)*span*p.velocities[i+1]);
+}
+function knot(canvas,p,time,mini=false){
+  const ctx=canvas.getContext('2d'), w=canvas.width,h=canvas.height;
+  const u=Math.min(1,Math.max(0,(time-p.endTime)/p.pullDuration)), t=u*u*(3-2*u);
+  const s=Math.min(w,h)/(mini?18.5:27-6*t), width=(mini ? .70 : .435)*s;
+  const d=distance(p,time);
+  ctx.clearRect(0,0,w,h);
+  const points=p.points.map((v,i)=>{
+    const end=p.tightened[i];
+    return [w/2+s*(v.z*(1-t)+t*end.z),h/2+s*(v.x*(1-t)+t*end.x)];
+  });
+  const gradient=ctx.createLinearGradient(w*.34,h*.91,w*.66,h*.08);
+  ['#60a3fc','#6fdaef','#8aefea','#c4ffd9'].forEach((v,i)=>gradient.addColorStop(i/3,v));
+  ctx.lineCap=ctx.lineJoin='round';
+  const stop=p.distances.findLastIndex(v=>v<=d);
+  if(stop+1<points.length){
+    ctx.beginPath();ctx.moveTo(...points[stop]);
+    for(let i=stop+1;i<points.length;i++)ctx.lineTo(...points[i]);
+    ctx.lineWidth=width*.115;ctx.strokeStyle='#f4efbe70';ctx.setLineDash([width*.6,width*.9]);ctx.stroke();ctx.setLineDash([]);
+  }
+  // The same height field orders the strokes and darkens the passing strand.
+  ctx.lineWidth=width;
+  for(const i of p.order){
+    if(i>=stop)continue;
+    ctx.strokeStyle=gradient;ctx.beginPath();ctx.moveTo(...points[i]);ctx.lineTo(...points[i+1]);ctx.stroke();
+    if(d>=p.arrival[i] && p.shadow[i]>0){
+      ctx.strokeStyle='rgba(18,49,113,'+p.shadow[i]+')';ctx.stroke();
+    }
+  }
+  const [x,y]=points[stop];
+  ctx.fillStyle='#ffe3a1';ctx.beginPath();ctx.arc(x,y,width*.56,0,Math.PI*2);ctx.fill();
+  if(!mini && time<p.endTime){
+    ctx.fillStyle='#fffde1';ctx.beginPath();
+    for(let i=0;i<8;i++){const r=width*(i%2 ? .47 : 1.68);ctx.lineTo(x+r*Math.cos(i*Math.PI/4),y+r*Math.sin(i*Math.PI/4))}
+    ctx.fill();
+  }
+}
+function draw(){
+  const p=current, t=audio.currentTime, length=p.endTime+6.25;
+  knot(hero,p,started?t:length);
+  slider.value=t;$('#clock').textContent=fmt(t);
+  const cue=p.cues.find(e=>e.time>=t-.12);
+  $('#cue').textContent=!started?'成结全貌': t>=p.endTime?(t>p.endTime+5?'一线成结':'收结'):
+    !cue?'':cue.action==='tap'?'轻点':cue.action==='turn'?'续弯':p.crossings[cue.index].side>0?'上穿':'下穿';
+  const c=$('#ticks'),g=c.getContext('2d');
+  g.clearRect(0,0,c.width,c.height);
+  g.fillStyle='#96d8e14d';g.fillRect(0,34,c.width,2);
+  g.fillStyle='#ffdf99';g.fillRect(0,34,t/length*c.width,3);
+  for(const e of p.cues){
+    const b=e.action==='tap'?6:15;
+    g.fillStyle=e.time<=t?'#ffdf99':'#bfe5e6a1';g.fillRect(e.time/length*c.width,34-b,3,2*b);
+  }
+  g.fillStyle='#ffdf99';g.beginPath();g.arc(7+t/length*(c.width-14),34,7,0,Math.PI*2);g.fill();
+}
+function animate(){draw();if(!audio.paused)frame=requestAnimationFrame(animate)}
+function select(i){
+  audio.pause();cancelAnimationFrame(frame);
+  const p=current=pieces[i];started=false;
+  audio.src='data:audio/ogg;base64,'+p.audio;
+  $('h1').textContent=p.title;
+  $('#details').textContent=p.number+'　/　'+p.bpm+' BPM　·　'+p.events.length+' 次操作';
+  slider.max=p.endTime+6.25;$('#duration').textContent=fmt(+slider.max);
+  document.querySelectorAll('.row').forEach((b,j)=>b.setAttribute('aria-current',String(i===j)));
+  draw();
+}
+function toggle(){
+  if(!audio.paused){audio.pause();return}
+  started=true;
+  if(audio.ended)audio.currentTime=0;
+  audio.play().catch(()=>{$('#cue').textContent='无法播放，请使用新版浏览器'});
+}
+audio.onplay=()=>{
+  $('#play path').setAttribute('d','M5 4H10V20H5Z M14 4H19V20H14Z');
+  $('#play').setAttribute('aria-label','暂停');cancelAnimationFrame(frame);animate();
+};
+audio.onpause=()=>{
+  $('#play path').setAttribute('d','M6 3L22 12 6 21Z');
+  $('#play').setAttribute('aria-label','播放');cancelAnimationFrame(frame);draw();
+};
+$('#play').onclick=toggle;
+slider.oninput=()=>{started=true;audio.currentTime=Number(slider.value);draw()};
+onkeydown=e=>{if(e.code==='Space'&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle()}};
+for(const [i,p] of pieces.entries()){
+  p.order=p.points.slice(1).map((_,i)=>i).sort((a,b)=>p.points[a].y-p.points[b].y);
+  p.shadow=new Float32Array(p.points.length);
+  p.arrival=new Float32Array(p.points.length);
+  for(const c of p.crossings){
+    const lower=c.side>0?c.first:c.distance;
+    for(const i of p.order){
+      const weight=1-Math.abs(lower-p.distances[i])/1.14;
+      if(weight>0){
+        p.shadow[i]=.87*weight;
+        p.arrival[i]=c.distance;
+      }
+    }
+  }
+  p.cues=p.events.concat(p.optionalEvents).sort((a,b)=>a.time-b.time);
+  const row=document.createElement('button');row.className='row';
+  row.innerHTML='<span class="id">'+p.number+'</span><canvas width="240" height="240"></canvas><span><span class="title">'+p.title+
+    '</span><small>'+p.bpm+' BPM　·　'+p.turns.length+' 弯　'+p.crossings.length+' 穿</small></span>';
+  row.onclick=()=>{select(i);toggle()};$('nav').appendChild(row);
+  knot(row.querySelector('canvas'),p,p.endTime+6,true);
+}
+new ResizeObserver(()=>{
+  hero.width=Math.round(hero.clientWidth*2);hero.height=Math.round(hero.clientHeight*2);draw();
+}).observe(hero);
+select(pieces.length-1);
+</script>
+</html>

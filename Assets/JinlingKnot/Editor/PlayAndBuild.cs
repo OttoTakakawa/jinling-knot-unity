@@ -15,7 +15,14 @@ namespace JinlingKnot.Editor
         const string ScenePath = "Assets/JinlingKnot/Scenes/JinlingKnot.unity";
         const string MenuRoot = "金陵绳结/Play 启动/";
         static string PreferenceKey => "JinlingKnot.PlayLevel." + Application.dataPath;
-        static int StartupLevel => EditorPrefs.GetInt(PreferenceKey, 0);
+        static int StartupLevel
+        {
+            get
+            {
+                int level = EditorPrefs.GetInt(PreferenceKey, 0);
+                return level >= 0 && level <= KnotLevels.Count ? level : 0;
+            }
+        }
 
         static PlayAndBuild()
         {
@@ -53,11 +60,23 @@ namespace JinlingKnot.Editor
         static void StartAtFirst() { SetStartupLevel(1); }
         [MenuItem(MenuRoot + "第二关")]
         static void StartAtSecond() { SetStartupLevel(2); }
+        [MenuItem(MenuRoot + "第三关")]
+        static void StartAtLevel3() { SetStartupLevel(3); }
+        [MenuItem(MenuRoot + "第四关")]
+        static void StartAtLevel4() { SetStartupLevel(4); }
+        [MenuItem(MenuRoot + "第五关")]
+        static void StartAtLevel5() { SetStartupLevel(5); }
+        [MenuItem(MenuRoot + "第六关")]
+        static void StartAtLevel6() { SetStartupLevel(6); }
+        [MenuItem(MenuRoot + "第七关")]
+        static void StartAtLevel7() { SetStartupLevel(7); }
+        [MenuItem(MenuRoot + "第八关")]
+        static void StartAtLevel8() { SetStartupLevel(8); }
         static void SetStartupLevel(int level)
         {
             EditorPrefs.SetInt(PreferenceKey, level);
             ConfigureDefaultScene();
-            Debug.Log(level == 0 ? "下次 Play 进入主菜单" : "下次 Play 进入第 " + level + " 关");
+            Debug.Log(level == 0 ? "下次 Play 进入主菜单" : $"下次 Play 进入第 {level} 关 · {KnotLevels.Title(level)}");
         }
         [MenuItem(MenuRoot + "主菜单（默认）", true)]
         static bool ValidateMenu() { return CheckMenu("主菜单（默认）", 0); }
@@ -65,6 +84,18 @@ namespace JinlingKnot.Editor
         static bool ValidateFirst() { return CheckMenu("第一关", 1); }
         [MenuItem(MenuRoot + "第二关", true)]
         static bool ValidateSecond() { return CheckMenu("第二关", 2); }
+        [MenuItem(MenuRoot + "第三关", true)]
+        static bool ValidateLevel3() { return CheckMenu("第三关", 3); }
+        [MenuItem(MenuRoot + "第四关", true)]
+        static bool ValidateLevel4() { return CheckMenu("第四关", 4); }
+        [MenuItem(MenuRoot + "第五关", true)]
+        static bool ValidateLevel5() { return CheckMenu("第五关", 5); }
+        [MenuItem(MenuRoot + "第六关", true)]
+        static bool ValidateLevel6() { return CheckMenu("第六关", 6); }
+        [MenuItem(MenuRoot + "第七关", true)]
+        static bool ValidateLevel7() { return CheckMenu("第七关", 7); }
+        [MenuItem(MenuRoot + "第八关", true)]
+        static bool ValidateLevel8() { return CheckMenu("第八关", 8); }
         static bool CheckMenu(string label, int level)
         {
             Menu.SetChecked(MenuRoot + label, StartupLevel == level);
